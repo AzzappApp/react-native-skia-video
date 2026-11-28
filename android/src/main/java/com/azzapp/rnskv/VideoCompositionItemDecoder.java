@@ -69,10 +69,11 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
   private long lastRenderedTimeUs = Long.MIN_VALUE;
 
   /**
-   * The presentation time of the last frame decoded or, before any since the extractor was
-   * positioned, of the sync sample the decoder decodes from.
+   * The earliest time of the item whose frame the decoder still has, on screen, pending or to
+   * decode (see {@link #hasFramesFrom}): the sync sample it decodes from, until it releases a frame.
+   * The frame rendered last then, or the earliest pending frame if frames after it were dropped.
    */
-  private long decodedTimeUs = Long.MIN_VALUE;
+  private long availableFromUs = Long.MAX_VALUE;
 
   /**
    * The presentation time of the last sync sample queued to the decoder since the extractor was
@@ -82,16 +83,19 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
 
   /**
    * Finds the sync sample before a seek target (see {@link #seekTo}) without moving the extractor
-   * the decoder reads: opened on the first seek, a preview's. Accessed under its own lock, not to
-   * hold the decoder's while it reads the file.
+   * the decoder reads: opened with a preview's decoder (see {@link #open}), not to read the file on
+   * the first seek, and closed with it. Accessed under its own lock, not to hold the decoder's while
+   * it reads the file.
    */
   @Nullable
   private MediaExtractor syncExtractor;
 
   private final Object syncExtractorLock = new Object();
 
-  // Under syncExtractorLock.
-  private boolean syncExtractorClosed = false;
+  // Under syncExtractorLock: whether the decoder was released, or the extractor could not be
+  // opened (not tried again, the seeks flush the decoder).
+  private boolean syncExtractorReleased = false;
+  private boolean syncExtractorFailed = false;
 
   private boolean itemEndReached = false;
 
@@ -219,6 +223,10 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
       }
       throw e;
     }
+    // An export doesn't seek.
+    if (!forExport) {
+      openSyncExtractor();
+    }
     synchronized (this) {
       opening = false;
       if (!released) {
@@ -286,6 +294,12 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
       pendingFrames.clear();
     }
     codec.release();
+    synchronized (syncExtractorLock) {
+      if (syncExtractor != null) {
+        syncExtractor.release();
+        syncExtractor = null;
+      }
+    }
   }
 
   /**
@@ -489,7 +503,7 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
       frame.outputBufferIndex = index;
       frame.presentationTimeUs = info.presentationTimeUs;
       pendingFrames.add(frame);
-      decodedTimeUs = frame.presentationTimeUs;
+      availableFromUs = Math.min(availableFromUs, frame.presentationTimeUs);
       if (onFrameAvailableListener != null) {
         onFrameAvailableListener.onFrameAvailable(frame.presentationTimeUs);
       }
@@ -542,8 +556,12 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
       // The frames before the seek target are shown only while scrubbing, and ahead of the frame
       // shown: the preview goes forward with the decoder, never back. A frame before the frame
       // shown stays pending: the next one may be after the target, which makes it the target's.
+      // A decoder that has shown nothing since it was opened shows its first frame: its item has
+      // no frame to keep on screen meanwhile (a seek to the middle of an item whose decoder was
+      // closed).
       Frame latestFrame = pendingFrames.get(pendingFrames.size() - 1);
-      if (scrubbing
+      boolean ahead = scrubbing || lastRenderedTimeUs == Long.MIN_VALUE;
+      if (ahead
         && latestFrame.presentationTimeUs > lastRenderedTimeUs
         && latestFrame.presentationTimeUs <= positionUs) {
         frameToRender = latestFrame;
@@ -573,6 +591,7 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
     freeFrames.push(frameToRender);
     hasRenderedFrame = true;
     lastRenderedTimeUs = frameToRender.presentationTimeUs;
+    availableFromUs = frameToRender.presentationTimeUs;
 
     return frameToRender.presentationTimeUs;
   }
@@ -583,6 +602,9 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
    * @param count the number of frames to drop
    */
   private void dropPendingFrames(int count) {
+    if (count == 0) {
+      return;
+    }
     List<Frame> frames = pendingFrames.subList(0, count);
     for (Frame frame : frames) {
       try {
@@ -593,6 +615,10 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
     }
     freeFrames.addAll(frames);
     frames.clear();
+    // Lowered to the next frame decoded if none is pending (see onOutputBufferAvailable).
+    availableFromUs = pendingFrames.isEmpty()
+      ? Long.MAX_VALUE
+      : pendingFrames.get(0).presentationTimeUs;
   }
 
   /**
@@ -613,8 +639,9 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
       if (codec == null) {
         return;
       }
-      // The previous seek has not reached its target: the seeks come faster than the decoder.
-      boolean scrubbing = catchingUp;
+      // A seek to another position before the previous one reached its target: the seeks come
+      // faster than the decoder. The same position again changes nothing.
+      boolean scrubbing = catchingUp && (targetUs != seekTargetUs || this.scrubbing);
       if (!started) {
         seekExtractor(time);
         return;
@@ -654,20 +681,36 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
   }
 
   /**
-   * Whether the decoder is decoding and has not dropped the frame shown at the given time of the
-   * item yet: the earliest frame it has, pending or else rendered last (the frames before a frame
-   * rendered are dropped), is not after it.
+   * Whether the decoder is decoding and still has the frame of the given time of the item, on
+   * screen, pending or to decode (see {@link #availableFromUs}).
    *
    * @param timeUs the time of the item, in the presentation times of its frames
    */
   synchronized private boolean hasFramesFrom(long timeUs) {
-    if (codec == null || !started) {
-      return false;
+    return codec != null && started && availableFromUs <= timeUs;
+  }
+
+  /**
+   * Opens the extractor looking up the sync samples (see {@link #syncExtractor}), unless it is
+   * open. A failure is logged: the seeks flush the decoder.
+   */
+  private void openSyncExtractor() {
+    synchronized (syncExtractorLock) {
+      if (syncExtractor != null || syncExtractorReleased || syncExtractorFailed) {
+        return;
+      }
+      MediaExtractor extractor = new MediaExtractor();
+      try {
+        extractor.setDataSource(item.getPath());
+        extractor.selectTrack(selectTrack(extractor));
+      } catch (IOException | RuntimeException e) {
+        Log.w(TAG, "Could not open the item " + item.getId() + " to look up its sync samples", e);
+        extractor.release();
+        syncExtractorFailed = true;
+        return;
+      }
+      syncExtractor = extractor;
     }
-    long earliestFrameTimeUs = pendingFrames.isEmpty()
-      ? decodedTimeUs
-      : pendingFrames.get(0).presentationTimeUs;
-    return earliestFrameTimeUs <= timeUs;
   }
 
   /**
@@ -676,28 +719,15 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
    */
   private long findSyncTimeBefore(long timeUs) {
     synchronized (syncExtractorLock) {
-      if (syncExtractorClosed) {
+      if (syncExtractor == null) {
         return Long.MAX_VALUE;
       }
       try {
-        if (syncExtractor == null) {
-          MediaExtractor extractor = new MediaExtractor();
-          try {
-            extractor.setDataSource(item.getPath());
-            extractor.selectTrack(selectTrack(extractor));
-          } catch (IOException | RuntimeException e) {
-            extractor.release();
-            throw e;
-          }
-          syncExtractor = extractor;
-        }
         syncExtractor.seekTo(timeUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
         long syncTimeUs = syncExtractor.getSampleTime();
         return syncTimeUs >= 0 ? syncTimeUs : Long.MAX_VALUE;
-      } catch (IOException | RuntimeException e) {
+      } catch (RuntimeException e) {
         Log.w(TAG, "Could not look up the sync samples of the item " + item.getId(), e);
-        // Not tried again: the seeks flush the decoder, as they did.
-        syncExtractorClosed = true;
         return Long.MAX_VALUE;
       }
     }
@@ -727,7 +757,7 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
     scrubbing = false;
     long syncTimeUs = extractor.getSampleTime();
     // No sample to decode: a seek flushes the decoder.
-    decodedTimeUs = syncTimeUs >= 0 ? syncTimeUs : Long.MAX_VALUE;
+    availableFromUs = syncTimeUs >= 0 ? syncTimeUs : Long.MAX_VALUE;
     lastQueuedSyncTimeUs = Long.MIN_VALUE;
   }
 
@@ -748,8 +778,9 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
         extractor.release();
       }
     }
+    // Also closed by close(): one opened meanwhile by open() (see openSyncExtractor).
     synchronized (syncExtractorLock) {
-      syncExtractorClosed = true;
+      syncExtractorReleased = true;
       if (syncExtractor != null) {
         syncExtractor.release();
         syncExtractor = null;
