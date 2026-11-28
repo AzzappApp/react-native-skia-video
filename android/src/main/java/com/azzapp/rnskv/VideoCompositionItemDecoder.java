@@ -475,12 +475,12 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
    * previous frame, and less than 1/90 s (a third of a 30 fps frame).
    *
    * Camera recordings are variable frame rate: their frames are stamped with their capture times,
-   * which land slightly off the clip's frame rate (an iPhone rounds them to 1/600 s: 20 or 21 ticks
-   * apart at 30 fps). Were a frame only due at its timestamp, one slightly late would miss the time
-   * an export at the clip's rate asks for it: the previous frame would be exported twice and, once
-   * the next frame is on time again, this one never. Movement stutters (#89). With the margin, a
-   * frame that late is still due at its time, and the next one, a whole interval later, is not. A
-   * frame shown 11 ms early at most can't be seen.
+   * which land slightly off the clip's frame rate (an iPhone rounds them to 1/600 s, and the frames
+   * of a 30 fps clip are not all 20 ticks apart). Were a frame only due at its timestamp, one
+   * slightly late would miss the time an export at the clip's rate asks for it: the previous frame
+   * would be exported twice and, once the next frame is on time again, this one never. Movement
+   * stutters (#89). With the margin, a frame that late is still due at its time, and the next one,
+   * a whole interval later, is not. A frame shown 11 ms early at most can't be seen.
    */
   private static final long MAX_FRAME_EARLINESS_US = 1_000_000 / 90;
   private static final long FRAME_EARLINESS_DIVISOR = 3;

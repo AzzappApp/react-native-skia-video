@@ -279,9 +279,9 @@ void VideoCompositionItemDecoder::advanceDecoder(
 // frame).
 //
 // Camera recordings are variable frame rate. An iPhone stamps its frames with
-// their capture times rounded to 1/600 s: the frames of a 30 fps clip are 20
-// or 21 ticks apart, not exactly 1/30 s, and land a tick or so off the times
-// an export at the clip's rate asks for. Were a frame only due at its
+// their capture times rounded to 1/600 s: the frames of a 30 fps clip are not
+// all 20 ticks (1/30 s) apart, and land a tick or so off the times an export
+// at the clip's rate asks for. Were a frame only due at its
 // timestamp, one a tick late would miss its time: the previous frame would be
 // exported twice and, once the next frame is on time again, this one never.
 // Movement stutters (#89). With the margin, a frame that late is still due at
