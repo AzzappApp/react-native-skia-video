@@ -41,6 +41,58 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
 
   private boolean hasRenderedFrame = false;
 
+  /**
+   * The time of the item the decoder was positioned at (see {@link #seekExtractor}), in the
+   * presentation times of its frames.
+   */
+  private long seekTargetUs = 0;
+
+  /**
+   * Whether the decoder is still decoding the frames before the seek target, from the sync sample
+   * before it: they are not shown (see {@link #render}), the frame shown stays until the target's
+   * is decoded. They were: after each seek, the sync sample was shown first, then the frames up to
+   * the target. Seeking on each move of a slider, the preview went back and forth between them.
+   */
+  private boolean catchingUp = false;
+
+  /**
+   * Whether the seek was made before the previous one reached its target, scrubbing faster than
+   * the decoder decodes: the frames before the target are then shown as they are decoded, as long
+   * as they are ahead of the frame shown (see {@link #render}). Otherwise, the preview stayed still
+   * until the scrubbing stopped.
+   */
+  private boolean scrubbing = false;
+
+  /**
+   * The presentation time of the last frame rendered since the decoder was opened.
+   */
+  private long lastRenderedTimeUs = Long.MIN_VALUE;
+
+  /**
+   * The presentation time of the last frame decoded or, before any since the extractor was
+   * positioned, of the sync sample the decoder decodes from.
+   */
+  private long decodedTimeUs = Long.MIN_VALUE;
+
+  /**
+   * The presentation time of the last sync sample queued to the decoder since the extractor was
+   * positioned.
+   */
+  private long lastQueuedSyncTimeUs = Long.MIN_VALUE;
+
+  /**
+   * Finds the sync sample before a seek target (see {@link #seekTo}) without moving the extractor
+   * the decoder reads: opened on the first seek, a preview's. Accessed under its own lock, not to
+   * hold the decoder's while it reads the file.
+   */
+  @Nullable
+  private MediaExtractor syncExtractor;
+
+  private final Object syncExtractorLock = new Object();
+
+  // Under syncExtractorLock.
+  private boolean syncExtractorClosed = false;
+
   private boolean itemEndReached = false;
 
   private int videoWidth;
@@ -171,6 +223,7 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
       opening = false;
       if (!released) {
         this.codec = codec;
+        lastRenderedTimeUs = Long.MIN_VALUE;
         seekExtractor(compositionTimeUs);
         return true;
       }
@@ -384,16 +437,15 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
         MediaCodec.BUFFER_FLAG_END_OF_STREAM);
       return;
     }
+    long sampleTimeUs = extractor.getSampleTime();
+    int sampleFlags = extractor.getSampleFlags();
     try {
-      this.codec.queueInputBuffer(
-        index,
-        0,
-        sampleSize,
-        extractor.getSampleTime(),
-        extractor.getSampleFlags()
-      );
+      this.codec.queueInputBuffer(index, 0, sampleSize, sampleTimeUs, sampleFlags);
     } catch (Throwable e) {
       return;
+    }
+    if ((sampleFlags & MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+      lastQueuedSyncTimeUs = sampleTimeUs;
     }
     extractor.advance();
     inputEOS = extractor.getSampleTime() == -1;
@@ -424,10 +476,20 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
       buffer.position(info.offset);
       buffer.limit(info.offset + info.size);
 
+      if (catchingUp) {
+        if (info.presentationTimeUs < seekTargetUs) {
+          // The frames before this one are behind it: dropped, the decoder's output buffers are
+          // freed for the next frames.
+          dropPendingFrames(pendingFrames.size());
+        } else {
+          catchingUp = false;
+        }
+      }
       Frame frame = getFreeFrame();
       frame.outputBufferIndex = index;
       frame.presentationTimeUs = info.presentationTimeUs;
       pendingFrames.add(frame);
+      decodedTimeUs = frame.presentationTimeUs;
       if (onFrameAvailableListener != null) {
         onFrameAvailableListener.onFrameAvailable(frame.presentationTimeUs);
       }
@@ -441,6 +503,8 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
 
     itemEndReached = outputEOS || sampleOutOfBounds;
     if (itemEndReached) {
+      // No frame comes after the target: the last one before it is the target's.
+      catchingUp = false;
       if (onEndReachedListener != null) {
         onEndReachedListener.onEndReached();
       }
@@ -470,65 +534,201 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
     }
     long compositionStartTimeUs = TimeHelpers.secToUs(item.getCompositionStartTime());
     long startTimeUs = TimeHelpers.secToUs(item.getStartTime());
+    // Not clamped to the start of the item, unlike a seek's (see getItemTimeUs).
+    long positionUs = startTimeUs + compositionTimeUs - compositionStartTimeUs;
 
-    List<Frame> framesToRenders = new ArrayList<>();
-    for (Frame frame : pendingFrames) {
-      if (frame.presentationTimeUs - startTimeUs <= compositionTimeUs - compositionStartTimeUs || !hasRenderedFrame) {
-        framesToRenders.add(frame);
-        hasRenderedFrame = true;
+    Frame frameToRender = null;
+    if (catchingUp) {
+      // The frames before the seek target are shown only while scrubbing, and ahead of the frame
+      // shown: the preview goes forward with the decoder, never back. A frame before the frame
+      // shown stays pending: the next one may be after the target, which makes it the target's.
+      Frame latestFrame = pendingFrames.get(pendingFrames.size() - 1);
+      if (scrubbing
+        && latestFrame.presentationTimeUs > lastRenderedTimeUs
+        && latestFrame.presentationTimeUs <= positionUs) {
+        frameToRender = latestFrame;
+      }
+    } else {
+      for (Frame frame : pendingFrames) {
+        // The first frame decoded is shown even if it is after the position.
+        if (frame.presentationTimeUs <= positionUs || (!hasRenderedFrame && frameToRender == null)) {
+          frameToRender = frame;
+        }
       }
     }
-    if (framesToRenders.isEmpty()) {
+    if (frameToRender == null) {
       return null;
     }
     // Only the latest frame is rendered to the surface, the earlier ones are
     // dropped: they are already outdated, and the frame extractor would still
     // draw each of them into a frame buffer.
-    Frame latestFrame = framesToRenders.get(framesToRenders.size() - 1);
-    framesToRenders.forEach(frame -> {
-      try {
-        codec.releaseOutputBuffer(frame.outputBufferIndex, frame == latestFrame);
-      } catch (Throwable e) {
-        return;
-      }
-    });
-    freeFrames.addAll(framesToRenders);
-    pendingFrames.removeAll(framesToRenders);
+    int count = pendingFrames.indexOf(frameToRender) + 1;
+    dropPendingFrames(count - 1);
+    try {
+      codec.releaseOutputBuffer(frameToRender.outputBufferIndex, true);
+    } catch (Throwable e) {
+      // A decoder error, reported by onError.
+    }
+    pendingFrames.remove(frameToRender);
+    freeFrames.push(frameToRender);
+    hasRenderedFrame = true;
+    lastRenderedTimeUs = frameToRender.presentationTimeUs;
 
-    return latestFrame.presentationTimeUs;
+    return frameToRender.presentationTimeUs;
   }
 
   /**
-   * Seek to a specific time in the video.
+   * Releases the first pending frames without rendering them.
+   *
+   * @param count the number of frames to drop
+   */
+  private void dropPendingFrames(int count) {
+    List<Frame> frames = pendingFrames.subList(0, count);
+    for (Frame frame : frames) {
+      try {
+        codec.releaseOutputBuffer(frame.outputBufferIndex, false);
+      } catch (Throwable e) {
+        // A decoder error, reported by onError.
+      }
+    }
+    freeFrames.addAll(frames);
+    frames.clear();
+  }
+
+  /**
+   * Seeks to a position of the composition. The decoder is flushed and decodes from the sync
+   * sample before the position, unless it gets there sooner decoding on (see
+   * {@link #canDecodeOnTo}): a slider seeks on each move, and scrubbing forward, the decoder
+   * started over from the same sync sample at each one.
    *
    * @param time the position in the composition timeline, in microseconds
    */
-  synchronized public void seekTo(long time) {
-    // A closed decoder is positioned when it is opened.
-    if (codec == null) {
-      return;
-    }
-    if (!started) {
+  public void seekTo(long time) {
+    long targetUs = getItemTimeUs(time);
+    // Reads the file: outside of the lock, which render and the decoder's callbacks take, and only
+    // if the decoder can decode on otherwise (a seek back flushes it).
+    long syncTimeUs = hasFramesFrom(targetUs) ? findSyncTimeBefore(targetUs) : Long.MAX_VALUE;
+    synchronized (this) {
+      // A closed decoder is positioned when it is opened.
+      if (codec == null) {
+        return;
+      }
+      // The previous seek has not reached its target: the seeks come faster than the decoder.
+      boolean scrubbing = catchingUp;
+      if (!started) {
+        seekExtractor(time);
+        return;
+      }
+      if (canDecodeOnTo(targetUs, syncTimeUs)) {
+        seekTargetUs = targetUs;
+        this.scrubbing = scrubbing;
+        int count = pendingFrames.size();
+        catchingUp = !itemEndReached
+          && (count == 0 || pendingFrames.get(count - 1).presentationTimeUs < targetUs);
+        if (catchingUp && count > 1) {
+          // All before the target: only the latest one can be the target's (see
+          // onOutputBufferAvailable), the decoder needs the output buffers of the others.
+          dropPendingFrames(count - 1);
+        }
+        return;
+      }
+      freeFrames.addAll(pendingFrames);
+      pendingFrames.clear();
+      codec.flush();
       seekExtractor(time);
-      return;
+      this.scrubbing = scrubbing;
+      codec.start();
     }
-    freeFrames.addAll(pendingFrames);
-    pendingFrames.clear();
-    codec.flush();
-    seekExtractor(time);
-    codec.start();
   }
 
   /**
-   * Positions the extractor at the given position of the composition, and resets the decoding.
+   * Whether the decoder gets to the given time of the item decoding on, without a flush: it has the
+   * frames from that time on (see {@link #hasFramesFrom}), and has queued the sync sample before
+   * it, or a later one (a seek would decode from it).
+   *
+   * @param targetUs   the time of the item, in the presentation times of its frames
+   * @param syncTimeUs the presentation time of the sync sample before it
+   */
+  private boolean canDecodeOnTo(long targetUs, long syncTimeUs) {
+    return hasFramesFrom(targetUs) && syncTimeUs <= lastQueuedSyncTimeUs;
+  }
+
+  /**
+   * Whether the decoder is decoding and has not dropped the frame shown at the given time of the
+   * item yet: the earliest frame it has, pending or else rendered last (the frames before a frame
+   * rendered are dropped), is not after it.
+   *
+   * @param timeUs the time of the item, in the presentation times of its frames
+   */
+  synchronized private boolean hasFramesFrom(long timeUs) {
+    if (codec == null || !started) {
+      return false;
+    }
+    long earliestFrameTimeUs = pendingFrames.isEmpty()
+      ? decodedTimeUs
+      : pendingFrames.get(0).presentationTimeUs;
+    return earliestFrameTimeUs <= timeUs;
+  }
+
+  /**
+   * The presentation time of the sync sample before the given time of the item, or
+   * Long.MAX_VALUE if it can't be looked up: the seek then flushes the decoder.
+   */
+  private long findSyncTimeBefore(long timeUs) {
+    synchronized (syncExtractorLock) {
+      if (syncExtractorClosed) {
+        return Long.MAX_VALUE;
+      }
+      try {
+        if (syncExtractor == null) {
+          MediaExtractor extractor = new MediaExtractor();
+          try {
+            extractor.setDataSource(item.getPath());
+            extractor.selectTrack(selectTrack(extractor));
+          } catch (IOException | RuntimeException e) {
+            extractor.release();
+            throw e;
+          }
+          syncExtractor = extractor;
+        }
+        syncExtractor.seekTo(timeUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+        long syncTimeUs = syncExtractor.getSampleTime();
+        return syncTimeUs >= 0 ? syncTimeUs : Long.MAX_VALUE;
+      } catch (IOException | RuntimeException e) {
+        Log.w(TAG, "Could not look up the sync samples of the item " + item.getId(), e);
+        // Not tried again: the seeks flush the decoder, as they did.
+        syncExtractorClosed = true;
+        return Long.MAX_VALUE;
+      }
+    }
+  }
+
+  /**
+   * The time of the item at a position of the composition, in the presentation times of its
+   * frames: its start before it starts.
+   */
+  private long getItemTimeUs(long compositionTimeUs) {
+    long itemTimeUs = compositionTimeUs - TimeHelpers.secToUs(item.getCompositionStartTime());
+    return TimeHelpers.secToUs(item.getStartTime()) + Math.max(itemTimeUs, 0);
+  }
+
+  /**
+   * Positions the extractor at the given position of the composition, and resets the decoding: the
+   * decoder catches up to that position (see {@link #catchingUp}).
    */
   private void seekExtractor(long time) {
-    long itemTime = time - TimeHelpers.secToUs(item.getCompositionStartTime());
-    long seekTime = TimeHelpers.secToUs(item.getStartTime()) + Math.max(itemTime, 0);
+    long seekTime = getItemTimeUs(time);
     extractor.seekTo(seekTime, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
     itemEndReached = false;
     hasRenderedFrame = false;
     inputEOS = false;
+    seekTargetUs = seekTime;
+    catchingUp = true;
+    scrubbing = false;
+    long syncTimeUs = extractor.getSampleTime();
+    // No sample to decode: a seek flushes the decoder.
+    decodedTimeUs = syncTimeUs >= 0 ? syncTimeUs : Long.MAX_VALUE;
+    lastQueuedSyncTimeUs = Long.MIN_VALUE;
   }
 
   /**
@@ -546,6 +746,13 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
     synchronized (this) {
       if (extractor != null) {
         extractor.release();
+      }
+    }
+    synchronized (syncExtractorLock) {
+      syncExtractorClosed = true;
+      if (syncExtractor != null) {
+        syncExtractor.release();
+        syncExtractor = null;
       }
     }
   }
