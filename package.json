@@ -33,6 +33,7 @@
   "scripts": {
     "example": "yarn workspace @azzapp/react-native-skia-video-example",
     "test": "jest",
+    "test:android-decoder": "./android/__tests__/decoder/run.sh",
     "typecheck": "tsc",
     "format-cxx": "./scripts/clang-format.sh",
     "lint": "eslint \"**/*.{js,ts,tsx}\"",
