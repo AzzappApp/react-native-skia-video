@@ -2,7 +2,7 @@
 
 The example app of the library, built against its local sources: changes to
 the library's TypeScript show up on reload, changes to its native code need a
-rebuild. It has five screens:
+rebuild. It has six screens:
 
 - **Clip export**: exports a video of the device's library at the frame rate
   you choose, then compares it with the original, slowed down.
@@ -11,6 +11,8 @@ rebuild. It has five screens:
   `src/helpers/pexelsClient.ts` (don't commit it).
 - **Video composition**: previews a composition with
   `useVideoCompositionPlayer` and exports it with `exportVideoComposition`.
+- **Aspect ratio**: switches a composition player between landscape, square
+  and portrait while it plays a video of the device's library.
 - **Scrubbing test**: seeks a composition as a timeline scrubber does, about
   15 times a second, and checks the frames shown. Its test clip, generated on
   the device, has numbered frames: the screen reads the number back from each
