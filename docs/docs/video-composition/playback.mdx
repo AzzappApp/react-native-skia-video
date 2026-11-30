@@ -44,7 +44,7 @@ const CompositionPlayer = ({ composition, width, height }) => {
 | --- | --- | --- |
 | `composition` | `VideoComposition \| null` | The composition to play; `null` skips creating the player. |
 | `drawFrame` | `FrameDrawer` | Worklet that draws each frame ([concepts](/docs/video-composition#the-drawframe-worklet)). |
-| `width` / `height` | `number` | Output size in density-independent points (the backing surface is scaled by the device pixel ratio). |
+| `width` / `height` | `number` | Output size in density-independent points (the backing surface is scaled by the device pixel ratio, rounded to whole pixels). They can change while the player plays: the surface is made again at the new size, the composition untouched. |
 | `autoPlay` | `boolean` | Start as soon as the composition is ready. |
 | `isLooping` | `boolean` | Loop when the end is reached. |
 | `beforeDrawFrame` / `afterDrawFrame` | `() => T` / `(context: T) => void` | Run around every frame; the returned context is passed to `drawFrame`. Handy for allocating/releasing per-frame resources. |
