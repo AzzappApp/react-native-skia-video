@@ -214,6 +214,12 @@ export const useVideoCompositionPlayer = <T = undefined>({
   // The canvas of the surface.
   const canvasSharedValue = useSharedValue<SkCanvas | null>(null);
   const currentFrame = useSharedValue<SkImage | null>(null);
+  // The surface and image a new size has just replaced. They outlive their
+  // replacement by ONE frame: the Canvas may still be presenting the image
+  // made from the old texture, which must not be used once its surface is
+  // deleted. Released at the start of the next frame.
+  const staleSurface = useSharedValue<SkSurface | null>(null);
+  const staleImage = useSharedValue<SkImage | null>(null);
   // The GPU device the surface was made on (see skiaDeviceId). Checked at
   // every frame, on the UI runtime: once that device has been replaced, React
   // Native Skia destroys it as soon as a view presents on the new one, and
@@ -245,6 +251,10 @@ export const useVideoCompositionPlayer = <T = undefined>({
         surfaceSharedValue.value = null;
         canvasSharedValue.value = null;
         surface?.dispose();
+        staleImage.value?.dispose();
+        staleImage.value = null;
+        staleSurface.value?.dispose();
+        staleSurface.value = null;
       })();
     },
     [
@@ -252,6 +262,8 @@ export const useVideoCompositionPlayer = <T = undefined>({
       currentFrame,
       framesExtractor,
       framesKey,
+      staleImage,
+      staleSurface,
       surfaceSharedValue,
     ]
   );
@@ -281,6 +293,22 @@ export const useVideoCompositionPlayer = <T = undefined>({
       return;
     }
 
+    // Replaced by a new size at the previous frame (see `staleSurface`).
+    const oldSurface = staleSurface.value;
+    if (oldSurface) {
+      staleImage.value?.dispose();
+      staleImage.value = null;
+      oldSurface.dispose();
+      staleSurface.value = null;
+    }
+
+    // In WHOLE pixels: a surface is made with integer dimensions (Skia
+    // truncates), so comparing its size to a fractional product — 393 pt ×
+    // 2.75 = 1080.75 on a 440 dpi Android screen — would find it resized at
+    // every frame, and make it again 60 times a second.
+    const targetWidth = Math.round(width * pixelRatio);
+    const targetHeight = Math.round(height * pixelRatio);
+
     let surface: SkSurface | null = surfaceSharedValue.value;
     let canvas: SkCanvas | null = canvasSharedValue.value;
     // Made on a device that was lost and replaced since (see
@@ -298,12 +326,27 @@ export const useVideoCompositionPlayer = <T = undefined>({
       surface = null;
       canvas = null;
     }
+    // A new size (`width` or `height` changed while the composition stays the
+    // same): drawn into, the kept surface would hold the new size in the old
+    // texture, and the picture would come out stretched or cropped. It is
+    // made again at the new size; the old one and its image are released at
+    // the next frame (see `staleSurface`), the new surface publishing its own
+    // image below.
+    if (
+      surface &&
+      (surface.width() !== targetWidth || surface.height() !== targetHeight)
+    ) {
+      staleSurface.value = surface;
+      staleImage.value = currentFrame.value;
+      currentFrame.value = null;
+      surfaceSharedValue.value = null;
+      canvasSharedValue.value = null;
+      surface = null;
+      canvas = null;
+    }
     const newSurface = !surface;
     if (!surface) {
-      surface = Skia.Surface.MakeOffscreen(
-        width * pixelRatio,
-        height * pixelRatio
-      );
+      surface = Skia.Surface.MakeOffscreen(targetWidth, targetHeight);
       surfaceDevice.value = device;
       surfaceSharedValue.value = surface;
       canvas = surface?.getCanvas() ?? null;
@@ -366,8 +409,9 @@ export const useVideoCompositionPlayer = <T = undefined>({
           videoComposition: composition!,
           currentTime: framesExtractor.currentTime,
           frames,
-          width: width * pixelRatio,
-          height: height * pixelRatio,
+          // the size of the surface, not a fractional product
+          width: targetWidth,
+          height: targetHeight,
         });
       } catch (error) {
         reportFrameError('failed to draw the composition frame', error);
@@ -414,6 +458,8 @@ export const useVideoCompositionPlayer = <T = undefined>({
     height,
     pendingRedraw,
     pixelRatio,
+    staleImage,
+    staleSurface,
     surfaceDevice,
     surfaceSharedValue,
     width,
