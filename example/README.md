@@ -2,13 +2,26 @@
 
 The example app of the library, built against its local sources: changes to
 the library's TypeScript show up on reload, changes to its native code need a
-rebuild. It has three screens:
+rebuild. It has six screens:
 
+- **Clip export**: exports a video of the device's library at the frame rate
+  you choose, then compares it with the original, slowed down.
 - **Video player**: plays videos found on [Pexels](https://www.pexels.com/api/)
   with `useVideoPlayer`. Put your Pexels API key in
   `src/helpers/pexelsClient.ts` (don't commit it).
 - **Video composition**: previews a composition with
   `useVideoCompositionPlayer` and exports it with `exportVideoComposition`.
+- **Aspect ratio**: switches a composition player between landscape, square
+  and portrait while it plays a video of the device's library.
+- **Scrubbing test**: seeks a composition as a timeline scrubber does, about
+  15 times a second, and checks the frames shown. Its test clip, generated on
+  the device, has numbered frames: the screen reads the number back from each
+  frame it shows. With the slider, or with **Scrub forward** and **Scrub
+  backward** (60 seeks at a steady pace), a frame moving against the scrubbing
+  counts as a reversal, and the last seek should settle on its own frame.
+  There should be no reversals: they were the flicker of
+  [#93](https://github.com/AzzappApp/react-native-skia-video/issues/93), where
+  each seek showed the keyframe before its position first.
 - **Benchmark**: see [Benchmark](#benchmark).
 
 ## Running the app

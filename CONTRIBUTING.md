@@ -78,6 +78,13 @@ Remember to add tests for your change if possible. Run the unit tests by:
 yarn test
 ```
 
+The seeks of the Android composition decoder have tests of their own, which
+need a JDK but no device nor Android SDK (`android/__tests__/decoder`):
+
+```sh
+yarn test:android-decoder
+```
+
 ### Commit message convention
 
 We follow the [conventional commits specification](https://www.conventionalcommits.org/en) for our commit messages:
@@ -117,6 +124,7 @@ The `package.json` file contains various scripts for common tasks:
 - `yarn typecheck`: type-check files with TypeScript.
 - `yarn lint`: lint files with ESLint.
 - `yarn test`: run unit tests with Jest.
+- `yarn test:android-decoder`: run the tests of the Android composition decoder (needs a JDK).
 - `yarn example start`: start the Metro server for the example app.
 - `yarn example android`: run the example app on Android.
 - `yarn example ios`: run the example app on iOS.

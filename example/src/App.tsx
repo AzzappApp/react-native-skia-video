@@ -24,6 +24,7 @@ import VideoPlayerExample from './VideoPlayerExample';
 import VideoCompositionExample from './VideoCompositionExample';
 import ClipExportExample from './ClipExportExample';
 import AspectRatioExample from './AspectRatioExample';
+import ScrubbingExample from './ScrubbingExample';
 import BenchmarkScreen from './benchmark/BenchmarkScreen';
 import { hasPexelsApiKey } from './helpers/pexelsClient';
 import {
@@ -41,6 +42,7 @@ type RootStackParamList = {
   VideoPlayer: undefined;
   VideoComposition: undefined;
   AspectRatio: undefined;
+  Scrubbing: undefined;
   Benchmark: undefined;
 };
 
@@ -82,6 +84,13 @@ const EXAMPLES: Example[] = [
     title: 'Aspect ratio',
     description:
       'Switch a composition player between landscape, square and portrait while it plays a video of your library.',
+    tags: [{ label: 'Composition', tone: 'accent' }],
+  },
+  {
+    route: 'Scrubbing',
+    title: 'Scrubbing test',
+    description:
+      'Seek a composition as a timeline scrubber does, 15 times a second, and check that its frames only move with the scrubbing.',
     tags: [{ label: 'Composition', tone: 'accent' }],
   },
   {
@@ -268,6 +277,11 @@ function App() {
             name="AspectRatio"
             options={{ title: 'Aspect ratio' }}
             component={AspectRatioExample}
+          />
+          <Stack.Screen
+            name="Scrubbing"
+            options={{ title: 'Scrubbing test' }}
+            component={ScrubbingExample}
           />
           <Stack.Screen
             name="Benchmark"
