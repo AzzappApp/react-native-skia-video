@@ -262,7 +262,10 @@ const readFrameNumber = (row: Uint8Array | Float32Array, width: number) => {
   return parity === 0 ? index : null;
 };
 
-const generateClip = async (onProgress: (progress: number) => void) => {
+const generateClip = async (
+  abortSignal: AbortSignal,
+  onProgress: (progress: number) => void
+) => {
   const config = resolveEncoderConfig(CLIP);
   if (config == null || config.frameRate !== CLIP.frameRate) {
     throw new Error('No encoder of this device encodes 30 fps videos');
@@ -271,19 +274,24 @@ const generateClip = async (onProgress: (progress: number) => void) => {
   await ReactNativeBlobUtil.fs
     .mkdir(path.slice(0, path.lastIndexOf('/')))
     .catch(() => {});
-  const tmpPath = `${path}.tmp.mp4`;
-  if (await ReactNativeBlobUtil.fs.exists(tmpPath)) {
-    await ReactNativeBlobUtil.fs.unlink(tmpPath);
+  // A file of its own: a generation aborted (the screen left meanwhile) may
+  // still be writing its own when the next one starts.
+  const tmpPath = `${path}.${Date.now()}.tmp.mp4`;
+  try {
+    await exportVideoComposition({
+      videoComposition: { duration: CLIP.duration, items: [] },
+      drawFrame: drawNumberedFrame,
+      outPath: tmpPath,
+      abortSignal,
+      ...config,
+      onProgress: ({ framesCompleted, nbFrames }) =>
+        onProgress(framesCompleted / nbFrames),
+    });
+    await ReactNativeBlobUtil.fs.mv(tmpPath, path);
+  } finally {
+    // Gone once moved.
+    await ReactNativeBlobUtil.fs.unlink(tmpPath).catch(() => {});
   }
-  await exportVideoComposition({
-    videoComposition: { duration: CLIP.duration, items: [] },
-    drawFrame: drawNumberedFrame,
-    outPath: tmpPath,
-    ...config,
-    onProgress: ({ framesCompleted, nbFrames }) =>
-      onProgress(framesCompleted / nbFrames),
-  });
-  await ReactNativeBlobUtil.fs.mv(tmpPath, path);
 };
 
 type Stats = {
@@ -315,10 +323,11 @@ const ScrubbingExample = () => {
 
   useEffect(() => {
     let canceled = false;
+    const abortController = new AbortController();
     (async () => {
       try {
         if (!(await ReactNativeBlobUtil.fs.exists(clipPath()))) {
-          await generateClip((progress) => {
+          await generateClip(abortController.signal, (progress) => {
             if (!canceled) {
               setGenerationProgress(progress);
             }
@@ -335,6 +344,7 @@ const ScrubbingExample = () => {
     })();
     return () => {
       canceled = true;
+      abortController.abort();
     };
   }, []);
 
@@ -462,6 +472,14 @@ const ScrubbingTest = ({ path }: { path: string }) => {
     Alert.alert('Player error', String((error as Error)?.message ?? error));
   }, []);
 
+  const [isPlaying, setIsPlayingState] = useState(false);
+  const setIsPlaying = useCallback((value: boolean) => {
+    playing.current = value;
+    setIsPlayingState(value);
+  }, []);
+  // Paused at its end.
+  const onComplete = useCallback(() => setIsPlaying(false), [setIsPlaying]);
+
   const { currentFrame, player } = useVideoCompositionPlayer({
     composition,
     drawFrame,
@@ -469,14 +487,10 @@ const ScrubbingTest = ({ path }: { path: string }) => {
     height,
     autoPlay: false,
     isLooping: false,
+    onComplete,
     onError,
   });
 
-  const [isPlaying, setIsPlayingState] = useState(false);
-  const setIsPlaying = useCallback((value: boolean) => {
-    playing.current = value;
-    setIsPlayingState(value);
-  }, []);
   const [fast, setFast] = useState(false);
   const [autoScrub, setAutoScrub] = useState<'forward' | 'backward' | null>(
     null
