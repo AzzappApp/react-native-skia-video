@@ -93,7 +93,8 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
   private final Object syncExtractorLock = new Object();
 
   // Under syncExtractorLock: whether the decoder was released, or the extractor could not be
-  // opened (not tried again, the seeks flush the decoder).
+  // opened (tried again when the decoder is opened again; meanwhile, the seeks flush the
+  // decoder).
   private boolean syncExtractorReleased = false;
   private boolean syncExtractorFailed = false;
 
@@ -301,6 +302,7 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
     }
     codec.release();
     synchronized (syncExtractorLock) {
+      syncExtractorFailed = false;
       if (syncExtractor != null) {
         syncExtractor.release();
         syncExtractor = null;
@@ -634,7 +636,9 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
     hasRenderedFrame = true;
     lastFrameTimeUs = frameToRender.presentationTimeUs;
     lastRenderedTimeUs = frameToRender.presentationTimeUs;
-    availableFromUs = frameToRender.presentationTimeUs;
+    // A frame due early (see isFrameDue) is the position's too: a seek to the position again
+    // keeps it on screen, without a flush.
+    availableFromUs = Math.min(frameToRender.presentationTimeUs, positionUs);
 
     return frameToRender.presentationTimeUs;
   }
