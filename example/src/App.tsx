@@ -23,6 +23,7 @@ import { getDecodingCapabilitiesFor } from '@azzapp/react-native-skia-video';
 import VideoPlayerExample from './VideoPlayerExample';
 import VideoCompositionExample from './VideoCompositionExample';
 import ClipExportExample from './ClipExportExample';
+import AspectRatioExample from './AspectRatioExample';
 import BenchmarkScreen from './benchmark/BenchmarkScreen';
 import { hasPexelsApiKey } from './helpers/pexelsClient';
 import {
@@ -39,6 +40,7 @@ type RootStackParamList = {
   ClipExport: undefined;
   VideoPlayer: undefined;
   VideoComposition: undefined;
+  AspectRatio: undefined;
   Benchmark: undefined;
 };
 
@@ -74,6 +76,13 @@ const EXAMPLES: Example[] = [
     description:
       'Cross-fade a selection of clips over music, preview it and export it.',
     tags: [{ label: 'Composition', tone: 'accent' }, pexelsTag],
+  },
+  {
+    route: 'AspectRatio',
+    title: 'Aspect ratio',
+    description:
+      'Switch a composition player between landscape, square and portrait while it plays a video of your library.',
+    tags: [{ label: 'Composition', tone: 'accent' }],
   },
   {
     route: 'Benchmark',
@@ -254,6 +263,11 @@ function App() {
             name="VideoComposition"
             component={VideoCompositionExample}
             options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="AspectRatio"
+            options={{ title: 'Aspect ratio' }}
+            component={AspectRatioExample}
           />
           <Stack.Screen
             name="Benchmark"
