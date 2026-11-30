@@ -1,6 +1,6 @@
 {
   "name": "@azzapp/react-native-skia-video",
-  "version": "1.0.0-rc.3",
+  "version": "1.0.0-rc.4",
   "description": "video support for react-native-skia",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",
