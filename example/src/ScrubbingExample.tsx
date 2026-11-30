@@ -1,15 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Button,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  Text,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { Alert, ScrollView, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Slider from '@react-native-community/slider';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import {
@@ -30,6 +21,16 @@ import {
   type VideoComposition,
 } from '@azzapp/react-native-skia-video';
 import { resolveEncoderConfig } from './benchmark/clips';
+import { colors, sliderColors, spacing } from './theme';
+import {
+  AppText,
+  Button,
+  Card,
+  ProgressBar,
+  Screen,
+  ToggleRow,
+  styles,
+} from './ui';
 
 /**
  * Checks the frames shown while seeking often, as a timeline scrubber does
@@ -55,7 +56,15 @@ const CLIP = {
 const FRAME_COUNT = CLIP.duration * CLIP.frameRate;
 
 // Bump to generate the clip again when its content changes.
-const CLIP_VERSION = 1;
+const CLIP_VERSION = 2;
+
+// The colors of the clip, the app's.
+const CLIP_COLORS = {
+  background: colors.background,
+  track: colors.border,
+  position: colors.accent,
+  text: colors.text,
+};
 
 const clipPath = () =>
   `${ReactNativeBlobUtil.fs.dirs.DocumentDir}/rnskv-scrubbing/v${CLIP_VERSION}-numbered-frames.mp4`;
@@ -79,7 +88,8 @@ const SETTLE_MS = 1500;
 
 /**
  * The frame of the clip shown at a time: the last one starting at or before
- * it.
+ * it. A player may show the next one when it starts less than 1/90 s later:
+ * the frame shown is checked give or take a frame.
  */
 const frameAt = (time: number) =>
   Math.max(
@@ -169,7 +179,7 @@ const drawNumberedFrame: FrameDrawer = ({
 }) => {
   'worklet';
   const index = Math.round(currentTime * CLIP.frameRate);
-  canvas.drawColor(Skia.Color('#1c1c1e'));
+  canvas.drawColor(Skia.Color(CLIP_COLORS.background));
   const paint = Skia.Paint();
 
   const bandHeight = height * CODE_BAND_HEIGHT;
@@ -191,7 +201,7 @@ const drawNumberedFrame: FrameDrawer = ({
   const text = String(index).padStart(3, '0');
   const digitHeight = height * 0.4;
   const textWidth = text.length * digitHeight * 0.7 - digitHeight * 0.2;
-  paint.setColor(Skia.Color('white'));
+  paint.setColor(Skia.Color(CLIP_COLORS.text));
   drawDigits(
     canvas,
     text,
@@ -205,9 +215,9 @@ const drawNumberedFrame: FrameDrawer = ({
   const barHeight = height * 0.08;
   const margin = width * 0.05;
   const barWidth = width - 2 * margin;
-  paint.setColor(Skia.Color('#3a3a3c'));
+  paint.setColor(Skia.Color(CLIP_COLORS.track));
   canvas.drawRect(Skia.XYWHRect(margin, barY, barWidth, barHeight), paint);
-  paint.setColor(Skia.Color('#ff453a'));
+  paint.setColor(Skia.Color(CLIP_COLORS.position));
   canvas.drawRect(
     Skia.XYWHRect(
       margin,
@@ -217,7 +227,7 @@ const drawNumberedFrame: FrameDrawer = ({
     ),
     paint
   );
-  paint.setColor(Skia.Color('white'));
+  paint.setColor(Skia.Color(CLIP_COLORS.text));
   for (let second = 0; second <= CLIP.duration; second++) {
     canvas.drawRect(
       Skia.XYWHRect(
@@ -330,20 +340,29 @@ const ScrubbingExample = () => {
 
   if (path == null) {
     return (
-      <View style={styles.center}>
-        {generationError ? (
-          <Text style={styles.text}>
-            Could not generate the test clip: {generationError}
-          </Text>
-        ) : (
-          <>
-            <ActivityIndicator size="large" />
-            <Text style={styles.text}>
-              Generating the test clip… {Math.round(generationProgress * 100)}%
-            </Text>
-          </>
-        )}
-      </View>
+      <Screen>
+        <Card>
+          {generationError ? (
+            <>
+              <AppText variant="heading">
+                Could not generate the test clip
+              </AppText>
+              <AppText style={{ color: colors.danger }}>
+                {generationError}
+              </AppText>
+            </>
+          ) : (
+            <>
+              <AppText variant="heading">Generating the test clip…</AppText>
+              <ProgressBar progress={generationProgress} />
+              <AppText variant="muted">
+                {CLIP.duration} s of numbered frames at {CLIP.frameRate} fps,
+                encoded once on this device.
+              </AppText>
+            </>
+          )}
+        </Card>
+      </Screen>
     );
   }
   return <ScrubbingTest path={path} />;
@@ -462,7 +481,10 @@ const ScrubbingTest = ({ path }: { path: string }) => {
   const [autoScrub, setAutoScrub] = useState<'forward' | 'backward' | null>(
     null
   );
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<{
+    passed: boolean;
+    summary: string;
+  } | null>(null);
   const [display, setDisplay] = useState(newStats());
 
   // Refreshed a few times a second: re-rendered on each frame, the screen
@@ -536,12 +558,14 @@ const ScrubbingTest = ({ path }: { path: string }) => {
               lastShown != null &&
               expected != null &&
               Math.abs(lastShown - expected) <= 1;
-            setResult(
-              `${reversals === 0 && settled ? '✅' : '❌'} ${autoScrub} ` +
-                `${fast ? 'fast ' : ''}scrub: ${shown} frames shown, ` +
-                `${reversals} reversal${reversals === 1 ? '' : 's'}, ` +
-                `settled on frame ${lastShown ?? '-'} for frame ${expected ?? '-'}`
-            );
+            setResult({
+              passed: reversals === 0 && settled,
+              summary:
+                `${fast ? 'Fast ' : ''}${autoScrub} scrub: ${shown} frames ` +
+                `shown, ${reversals} reversal${reversals === 1 ? '' : 's'}, ` +
+                `settled on frame ${lastShown ?? '–'} for frame ` +
+                `${expected ?? '–'}.`,
+            });
             setAutoScrub(null);
           }, SETTLE_MS);
         }
@@ -559,8 +583,12 @@ const ScrubbingTest = ({ path }: { path: string }) => {
     display.target != null &&
     Math.abs(display.lastShown - display.target) <= 1;
 
-  return (
-    <ScrollView contentContainerStyle={styles.container}>
+  const insets = useSafeAreaInsets();
+  const scrubbing = autoScrub != null;
+
+  // Not rendered again with the counters (see VideoPlayerExample).
+  const canvas = useMemo(
+    () => (
       <Canvas
         style={{ width: windowWidth, height }}
         android={{ backingView: 'SurfaceView' }}
@@ -573,53 +601,85 @@ const ScrubbingTest = ({ path }: { path: string }) => {
           height={height}
         />
       </Canvas>
-      <View style={styles.controls}>
-        <Text style={styles.text}>
-          Seek target: frame {display.target ?? '-'} · Shown: frame{' '}
-          {display.lastShown ?? '-'} {settled ? '✓' : ''}
-        </Text>
-        <Text style={styles.text}>
-          {display.seeks} seeks · {display.shown} frames shown ·{' '}
-          <Text style={display.reversals > 0 ? styles.error : styles.success}>
-            {display.reversals} reversals
-          </Text>
-        </Text>
+    ),
+    [currentFrame, height, windowWidth]
+  );
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      {canvas}
+      <ScrollView
+        contentContainerStyle={{
+          padding: spacing.lg,
+          paddingBottom: spacing.xl + insets.bottom,
+          gap: spacing.lg,
+        }}
+      >
         <Slider
-          style={styles.slider}
+          {...sliderColors}
           minimumValue={0}
           maximumValue={CLIP.duration}
-          disabled={autoScrub != null}
+          disabled={scrubbing}
           onSlidingStart={pause}
           // Seeks on each move, on both platforms: as often as the slider
           // reports them.
           onValueChange={seekTo}
-          maximumTrackTintColor="#CCC"
-          minimumTrackTintColor="#F00"
         />
+        <Card>
+          <Stat label="Seek target" value={`frame ${display.target ?? '–'}`} />
+          <Stat
+            label="Shown"
+            value={`frame ${display.lastShown ?? '–'}${settled ? ' ✓' : ''}`}
+          />
+          <Stat label="Seeks" value={String(display.seeks)} />
+          <Stat label="Frames shown" value={String(display.shown)} />
+          <Stat
+            label="Reversals"
+            value={String(display.reversals)}
+            color={display.reversals > 0 ? colors.danger : colors.accent}
+          />
+        </Card>
         <View style={styles.row}>
           <Button
             title="Scrub forward"
-            disabled={autoScrub != null}
+            disabled={scrubbing}
             onPress={() => setAutoScrub('forward')}
+            style={styles.grow}
           />
           <Button
             title="Scrub backward"
-            disabled={autoScrub != null}
+            disabled={scrubbing}
             onPress={() => setAutoScrub('backward')}
+            style={styles.grow}
           />
         </View>
-        <View style={styles.row}>
-          <Text style={styles.text}>Fast (9 frames a seek)</Text>
-          <Switch
-            value={fast}
-            disabled={autoScrub != null}
-            onValueChange={setFast}
-          />
-        </View>
+        <ToggleRow
+          label="Fast: 9 frames a seek"
+          value={fast}
+          onValueChange={setFast}
+          disabled={scrubbing}
+        />
+        {scrubbing && (
+          <AppText variant="muted" style={styles.center}>
+            Scrubbing {autoScrub}…
+          </AppText>
+        )}
+        {result != null && (
+          <Card style={!result.passed && { borderColor: colors.danger }}>
+            <AppText
+              variant="heading"
+              style={{ color: result.passed ? colors.accent : colors.danger }}
+            >
+              {result.passed ? 'Passed' : 'Failed'}
+            </AppText>
+            <AppText variant="muted">{result.summary}</AppText>
+          </Card>
+        )}
         <View style={styles.row}>
           <Button
             title={isPlaying ? 'Pause' : 'Play'}
-            disabled={autoScrub != null}
+            variant="secondary"
+            disabled={scrubbing}
             onPress={() => {
               if (isPlaying) {
                 pause();
@@ -628,68 +688,46 @@ const ScrubbingTest = ({ path }: { path: string }) => {
                 setIsPlaying(true);
               }
             }}
+            style={styles.grow}
           />
           <Button
             title="Reset counters"
-            disabled={autoScrub != null}
+            variant="secondary"
+            disabled={scrubbing}
             onPress={resetCounters}
+            style={styles.grow}
           />
         </View>
-        {autoScrub != null && <ActivityIndicator />}
-        {result != null && <Text style={styles.text}>{result}</Text>}
-        <Text style={styles.hint}>
+        <AppText variant="muted">
           Each frame shows its number, and the bar its position, with a tick at
           each keyframe. While scrubbing, the frames should only move with the
           slider: a reversal is a frame moving back while scrubbing forward, or
-          forward while scrubbing backward. Reversals are counted while paused
-          only.
-        </Text>
-      </View>
-    </ScrollView>
+          forward while scrubbing backward (counted while paused only). Scrub
+          forward and Scrub backward seek {AUTO_SCRUB_SEEKS} times at{' '}
+          {SEEKS_PER_SECOND} seeks a second, then check that the last seek
+          settles on its own frame.
+        </AppText>
+      </ScrollView>
+    </View>
   );
 };
 
-const styles = StyleSheet.create({
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 20,
-    padding: 20,
-  },
-  container: {
-    alignItems: 'center',
-    paddingBottom: 40,
-  },
-  controls: {
-    alignSelf: 'stretch',
-    alignItems: 'center',
-    gap: 12,
-    padding: 16,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  slider: {
-    alignSelf: 'stretch',
-  },
-  text: {
-    color: 'black',
-    textAlign: 'center',
-  },
-  hint: {
-    color: '#666',
-    fontSize: 12,
-    textAlign: 'center',
-  },
-  error: {
-    color: '#d70015',
-    fontWeight: 'bold',
-  },
-  success: {
-    color: '#248a3d',
-    fontWeight: 'bold',
-  },
-});
+/** A counter of the test: its label, and its value on the right. */
+const Stat = ({
+  label,
+  value,
+  color,
+}: {
+  label: string;
+  value: string;
+  color?: string;
+}) => (
+  <View style={styles.row}>
+    <AppText variant="muted" style={styles.grow}>
+      {label}
+    </AppText>
+    <AppText variant="mono" style={color != null && { color }}>
+      {value}
+    </AppText>
+  </View>
+);
