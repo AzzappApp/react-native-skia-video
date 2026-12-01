@@ -28,6 +28,8 @@ public:
   jint getCropWidth() const;
   jint getCropHeight() const;
   jint getSourceRotation() const;
+  jint getGeneration() const;
+  jboolean isDecoderReleased() const;
 
   jsi::Value toJS(jsi::Runtime& jsRuntime) const;
 };
@@ -58,7 +60,8 @@ class JSI_EXPORT VideoFrameHostObject
       public std::enable_shared_from_this<VideoFrameHostObject> {
 public:
   VideoFrameHostObject(AHardwareBuffer* buffer, int64_t id, int width,
-                       int height, YUVLayout yuv);
+                       int height, YUVLayout yuv, int generation,
+                       bool decoderReleased);
   ~VideoFrameHostObject() override;
 
   /** Drops the reference on the buffer: `buffer` is undefined afterwards. */
@@ -76,6 +79,10 @@ private:
   int width;
   int height;
   YUVLayout yuv;
+  // See DecodedFrame.generation and DecodedFrame.decoderReleased: which
+  // decoder buffers JS keeps imported.
+  int generation;
+  bool decoderReleased;
 };
 
 } // namespace RNSkiaVideo

@@ -64,6 +64,19 @@ export type DecodedFrame = {
    */
   id?: number;
   /**
+   * Android only: the session of the decoder that rendered the frame. A
+   * decoder renders into buffers of its own, allocated once it is opened, so
+   * the buffers of the frames of an earlier session are never rendered into
+   * again: the library releases what it imported of them.
+   */
+  generation?: number;
+  /**
+   * Android only: whether the session `generation` has ended (the decoder was
+   * closed, or opened again, since): once the frame is converted, the library
+   * releases every buffer it imported of its decoder.
+   */
+  decoderReleased?: boolean;
+  /**
    * Android only, the frame is in a buffer of its decoder, in the decoder's
    * own YUV layout: the region of `buffer` holding the frame (decoders pad
    * their buffers) and the clockwise rotation to apply to it. The library
