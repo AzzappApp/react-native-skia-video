@@ -39,6 +39,10 @@ public:
 
 private:
   NSObject* lock;
+  // Guards the clock: startDate, pausePosition, isPlaying, and audioPlayer
+  // for getCurrentTime (see play in the .mm). Taken after `lock`, never
+  // before.
+  NSObject* clockLock;
   std::shared_ptr<VideoComposition> composition;
   std::map<std::string, std::shared_ptr<VideoCompositionItemDecoder>>
       itemDecoders;
