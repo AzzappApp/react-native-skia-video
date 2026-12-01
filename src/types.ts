@@ -292,7 +292,9 @@ export type VideoCompositionVideoItem = VideoCompositionItemBase & {
    * than needed: the cap is resolved against the track's own frame size,
    * where the encoded orientation is known. A decoded frame becomes a
    * texture: a 4K one is 33 MB, so a preview a few hundred points wide has
-   * every reason to ask for less.
+   * every reason to ask for less. Recommended for previews: the long side,
+   * in pixels, of the rectangle the item is drawn at (for an item fit in the
+   * preview, `Math.ceil(Math.max(width, height) * PixelRatio.get())`).
    */
   maxLongSide?: number;
   /**

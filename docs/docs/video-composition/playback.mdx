@@ -107,11 +107,30 @@ useAnimatedReaction(
 
 ## Performance notes
 
-- Cap the decoded size of video items to what you display (`maxLongSide`,
-  or `resolution`): decoding 1080p to show a 300pt preview wastes decoder
-  bandwidth and memory. Prefer `maxLongSide`: `resolution` is read in the
-  file's encoded orientation, and display dimensions passed to it squash
-  videos filmed in portrait.
+- **Set `maxLongSide` on the video items of a preview.** It is the main
+  memory and GPU lever of a preview: each decoded frame becomes a texture,
+  33 MB for a 4K one, converted at every frame. Cap it to the long side, in
+  pixels, of the rectangle the item is drawn at:
+
+  ```tsx
+  // the item drawn to fit the preview (contain)
+  const maxLongSide = Math.ceil(Math.max(width, height) * PixelRatio.get());
+  ```
+
+  Use the size the video is drawn at, not the view's: a landscape clip
+  drawn to fill a portrait preview (cover) or zoomed in is drawn bigger than
+  the view, and needs a bigger cap (here the view's height × 16/9).
+
+  - iOS: the decoder itself outputs frames at that size, which also shrinks
+    its buffers.
+  - Android: the hardware decoder still decodes at the file's size; the cap
+    shrinks the texture each frame is converted to, and the conversion.
+
+  Don't reuse a preview's caps for an export: build the exported
+  composition without them, or with the export's own size. Prefer
+  `maxLongSide` to `resolution`: `resolution` is read in the file's encoded
+  orientation, and display dimensions passed to it squash videos filmed in
+  portrait.
 - `drawFrame` runs on the UI thread — keep per-frame allocations low and
   cache expensive Skia objects (paragraphs, runtime effects) between frames.
 - The player owns the frame images; don't hold on to `VideoFrame`s across
