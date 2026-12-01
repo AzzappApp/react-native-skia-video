@@ -4,6 +4,7 @@ import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Surface;
 
@@ -72,6 +73,13 @@ public class VideoEncoder {
   private volatile Exception audioException;
 
   private static final long AUDIO_TIMEOUT_MS = 30_000;
+
+  /**
+   * How long the end of the stream waits for an output of the encoder, from the previous one: an
+   * encoder that never emits the end of the stream (a codec bug, an encoder in an error state)
+   * would otherwise hang the export forever.
+   */
+  private static final long END_OF_STREAM_TIMEOUT_MS = 5_000;
 
   // The frames presented to the input surface (endFrame), and those the encoder wrote: a canvas
   // context can drop a frame it found no buffer of the surface for, without an error.
@@ -335,6 +343,7 @@ public class VideoEncoder {
       encoder.signalEndOfInputStream();
     }
 
+    long lastOutputMs = SystemClock.elapsedRealtime();
     while (true) {
       // Only wait for outputs at the end of the stream: after each frame, the
       // last call would block for the whole timeout once the available
@@ -346,7 +355,14 @@ public class VideoEncoder {
         if (!endOfStream) {
           break; // out of while
         }
+        if (SystemClock.elapsedRealtime() - lastOutputMs > END_OF_STREAM_TIMEOUT_MS) {
+          throw new RuntimeException("The encoder did not end the stream in "
+            + (END_OF_STREAM_TIMEOUT_MS / 1000) + " seconds (" + encodedFrames + " of the "
+            + presentedFrames + " frames written)");
+        }
+        continue;
       }
+      lastOutputMs = SystemClock.elapsedRealtime();
       if (encoderStatus == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
         // should happen before receiving buffers, and should only happen once
         if (trackIndex >= 0) {
