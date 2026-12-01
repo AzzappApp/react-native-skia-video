@@ -141,6 +141,7 @@ export const convertFrameAndroid = (
       imported,
       buffer,
       layout.rotation,
+      frame.generation ?? 0,
       uniformBuffer
     );
     try {

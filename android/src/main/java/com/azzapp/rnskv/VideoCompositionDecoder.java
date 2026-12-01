@@ -296,6 +296,15 @@ public class VideoCompositionDecoder {
       if (decoder == null) {
         continue;
       }
+      // Read before the frame is acquired: a frame acquired after the decoder was opened again is
+      // taken for one of the new decoder at worst, and its buffer kept by JS a little longer.
+      int generation = decoder.getGeneration();
+      // The decoder of the frame handed out was closed or opened again: JS releases the buffers it
+      // imported of it (the last frame of an item stays live a while after its decoder is closed).
+      VideoFrame shownFrame = videoFrames.get(item.getId());
+      if (shownFrame != null && isDecoderReleased(shownFrame.getGeneration(), generation)) {
+        shownFrame.markDecoderReleased();
+      }
       int itemWidth = item.getWidth();
       int itemHeight = item.getHeight();
       boolean shouldDownScale = itemWidth > 0 && itemHeight > 0;
@@ -331,13 +340,27 @@ public class VideoCompositionDecoder {
         frameWidth, frameHeight,
         frameExtractor.getLatestTimeStampNs(),
         frameExtractor.getCropRect(decoder.getVideoWidth(), decoder.getVideoHeight()),
-        decoder.getRotation()
+        decoder.getRotation(),
+        generation
       );
+      // Rendered before the decoder was closed, and acquired since.
+      if (isDecoderReleased(generation, generation)) {
+        nextFrame.markDecoderReleased();
+      }
       String id = item.getId();
       videoFrames.put(id, nextFrame);
     }
     // A copy: the map is updated on the decoding thread while the caller reads it.
     return new HashMap<>(videoFrames);
+  }
+
+  /**
+   * @return whether the decoder that rendered a frame of the given generation, now at
+   * `currentGeneration`, was closed or opened again since (see
+   * {@link VideoCompositionItemDecoder#getGeneration}, odd while the decoder is open)
+   */
+  private static boolean isDecoderReleased(int frameGeneration, int currentGeneration) {
+    return frameGeneration != currentGeneration || currentGeneration % 2 == 0;
   }
 
   /**
