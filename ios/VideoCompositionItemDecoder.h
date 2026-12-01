@@ -37,9 +37,12 @@ public:
   std::shared_ptr<VideoFrame> acquireFrameForTime(CMTime currentTime,
                                                   bool force);
   // Releases the reader and the decoded frames: while the item is not live.
-  // The next advanceDecoder sets the reader up again.
+  // The next advanceDecoder sets the reader up again. A decoding pass in
+  // progress on another thread gives up at its next frame: this waits for
+  // one frame at most, rather than for the whole pass.
   void release();
-  // Changes with each release, seeks included (see advanceDecoder).
+  // Changes with each release, seeks included (see advanceDecoder). Bumped
+  // before `lock` is taken, read by advanceDecoder while it decodes.
   uint64_t getGeneration() const {
     return generation;
   }
@@ -86,6 +89,9 @@ private:
   std::shared_ptr<VideoFrame> currentFrame;
 
   void setupReader(CMTime initialTime);
+  // release(), and, with `retryOpen`, has the next advanceDecoder try to set
+  // up a reader that could not be set up (a seek).
+  void releaseReader(bool retryOpen);
   // Releases both frame lists. Callers hold `framesMutex`.
   void releaseFrames();
   double mapSourceTimeToTarget(CMTime sourceTime);
