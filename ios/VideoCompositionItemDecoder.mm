@@ -156,9 +156,14 @@ void VideoCompositionItemDecoder::advanceDecoder(
     CMTime currentTime, bool decodeNextLoop,
     std::optional<uint64_t> expectedGeneration) {
   @synchronized(lock) {
-    if (expectedGeneration && *expectedGeneration != generation) {
+    // A release (a seek included) bumps the generation before it waits for
+    // this lock: the pass gives up at its next frame rather than decoding to
+    // its end, hundreds of milliseconds from a keyframe far before the target.
+    uint64_t passGeneration = generation;
+    if (expectedGeneration && *expectedGeneration != passGeneration) {
       return;
     }
+    auto isStale = [&] { return generation != passGeneration; };
     CMTime startTime = CMTimeMakeWithSeconds(item->startTime, NSEC_PER_SEC);
     CMTime compositionStartTime =
         CMTimeMakeWithSeconds(item->compositionStartTime, NSEC_PER_SEC);
@@ -175,7 +180,7 @@ void VideoCompositionItemDecoder::advanceDecoder(
     // Opened where the composition is: on its first call, after a seek or
     // once the item is live again (see release).
     if (assetReader == nil) {
-      if (openFailed) {
+      if (openFailed || isStale()) {
         return;
       }
       try {
@@ -219,6 +224,9 @@ void VideoCompositionItemDecoder::advanceDecoder(
     while (!CMTIME_IS_VALID(latestSampleTime) ||
            (CMTimeCompare(latestSampleTime, inputPosition) < 0 &&
             CMTimeCompare(endTime, inputPosition) >= 0)) {
+      if (isStale()) {
+        break;
+      }
       if (assetReader.status != AVAssetReaderStatusReading) {
         // An AVAssetReader interrupted by the system (app sent to the
         // background, media services reset) ends up Failed and never delivers
@@ -357,16 +365,22 @@ VideoCompositionItemDecoder::acquireFrameForTime(CMTime currentTime,
 }
 
 void VideoCompositionItemDecoder::seekTo(CMTime currentTime) {
-  @synchronized(lock) {
-    // advanceDecoder sets the reader up again, at the time it decodes.
-    release();
-    openFailed = false;
-  }
+  // advanceDecoder sets the reader up again, at the time it decodes.
+  releaseReader(true);
 }
 
 void VideoCompositionItemDecoder::release() {
+  releaseReader(false);
+}
+
+void VideoCompositionItemDecoder::releaseReader(bool retryOpen) {
+  // Before the lock: a decoding pass holding it gives up at its next frame
+  // (see advanceDecoder), and one queued before is cancelled.
+  generation++;
   @synchronized(lock) {
-    generation++;
+    if (retryOpen) {
+      openFailed = false;
+    }
     if (assetReader) {
       [assetReader cancelReading];
       assetReader = nullptr;

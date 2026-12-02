@@ -109,6 +109,26 @@ const getPendingBufferReleases = (): PendingBufferRelease[] => {
 };
 
 /**
+ * Android: releases `buffers`, imported for the slot `slotKey` on `device`,
+ * `BUFFER_RELEASES_PER_FRAME` at a time with the next calls of releaseSlots
+ * spreading its releases (one per frame), or with the release of the slot.
+ */
+export const releaseBuffersLater = (
+  slotKey: string,
+  device: GPUDevice,
+  buffers: ImportedBuffer[]
+) => {
+  'worklet';
+  if (buffers.length === 0) {
+    return;
+  }
+  const pending = getPendingBufferReleases();
+  for (const buffer of buffers) {
+    pending.push({ slotKey, device, buffer });
+  }
+};
+
+/**
  * Releases the slots whose key `shouldRelease` returns true for: their
  * texture, images and uniforms now, their imported buffers (Android) now
  * too, or, with `spreadBufferReleases`, `BUFFER_RELEASES_PER_FRAME` at a time

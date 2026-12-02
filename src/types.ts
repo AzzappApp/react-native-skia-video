@@ -64,6 +64,19 @@ export type DecodedFrame = {
    */
   id?: number;
   /**
+   * Android only: the session of the decoder that rendered the frame. A
+   * decoder renders into buffers of its own, allocated once it is opened, so
+   * the buffers of the frames of an earlier session are never rendered into
+   * again: the library releases what it imported of them.
+   */
+  generation?: number;
+  /**
+   * Android only: whether the session `generation` has ended (the decoder was
+   * closed, or opened again, since): once the frame is converted, the library
+   * releases every buffer it imported of its decoder.
+   */
+  decoderReleased?: boolean;
+  /**
    * Android only, the frame is in a buffer of its decoder, in the decoder's
    * own YUV layout: the region of `buffer` holding the frame (decoders pad
    * their buffers) and the clockwise rotation to apply to it. The library
@@ -292,7 +305,9 @@ export type VideoCompositionVideoItem = VideoCompositionItemBase & {
    * than needed: the cap is resolved against the track's own frame size,
    * where the encoded orientation is known. A decoded frame becomes a
    * texture: a 4K one is 33 MB, so a preview a few hundred points wide has
-   * every reason to ask for less.
+   * every reason to ask for less. Recommended for previews: the long side,
+   * in pixels, of the rectangle the item is drawn at (for an item fit in the
+   * preview, `Math.ceil(Math.max(width, height) * PixelRatio.get())`).
    */
   maxLongSide?: number;
   /**

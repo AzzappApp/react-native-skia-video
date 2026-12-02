@@ -60,6 +60,18 @@ jint VideoFrame::getSourceRotation() const {
   return getSourceRotationMethod(self());
 }
 
+jint VideoFrame::getGeneration() const {
+  static const auto getGenerationMethod =
+      getClass()->getMethod<jint()>("getGeneration");
+  return getGenerationMethod(self());
+}
+
+jboolean VideoFrame::isDecoderReleased() const {
+  static const auto isDecoderReleasedMethod =
+      getClass()->getMethod<jboolean()>("isDecoderReleased");
+  return isDecoderReleasedMethod(self());
+}
+
 jsi::Value VideoFrame::toJS(jsi::Runtime& runtime) const {
   auto buffer = getHardwareBuffer();
   if (buffer == nullptr) {
@@ -68,13 +80,16 @@ jsi::Value VideoFrame::toJS(jsi::Runtime& runtime) const {
   auto hostObject = std::make_shared<VideoFrameHostObject>(
       buffer, getId(), getWidth(), getHeight(),
       YUVLayout{getCropLeft(), getCropTop(), getCropWidth(), getCropHeight(),
-                getSourceRotation()});
+                getSourceRotation()},
+      getGeneration(), isDecoderReleased());
   return jsi::Object::createFromHostObject(runtime, hostObject);
 }
 
 VideoFrameHostObject::VideoFrameHostObject(AHardwareBuffer* buffer, int64_t id,
-                                           int width, int height, YUVLayout yuv)
-    : buffer(buffer), id(id), width(width), height(height), yuv(yuv) {
+                                           int width, int height, YUVLayout yuv,
+                                           int generation, bool decoderReleased)
+    : buffer(buffer), id(id), width(width), height(height), yuv(yuv),
+      generation(generation), decoderReleased(decoderReleased) {
   AHardwareBuffer_acquire(buffer);
 }
 
@@ -104,6 +119,9 @@ VideoFrameHostObject::getPropertyNames(jsi::Runtime& rt) {
   result.push_back(jsi::PropNameID::forUtf8(rt, std::string("id")));
   result.push_back(jsi::PropNameID::forUtf8(rt, std::string("release")));
   result.push_back(jsi::PropNameID::forUtf8(rt, std::string("yuv")));
+  result.push_back(jsi::PropNameID::forUtf8(rt, std::string("generation")));
+  result.push_back(
+      jsi::PropNameID::forUtf8(rt, std::string("decoderReleased")));
   return result;
 }
 
@@ -125,6 +143,10 @@ jsi::Value VideoFrameHostObject::get(jsi::Runtime& runtime,
     }
   } else if (propName == "id") {
     return jsi::Value(static_cast<double>(id));
+  } else if (propName == "generation") {
+    return jsi::Value(generation);
+  } else if (propName == "decoderReleased") {
+    return jsi::Value(decoderReleased);
   } else if (propName == "yuv") {
     auto layout = jsi::Object(runtime);
     layout.setProperty(runtime, "x", yuv.x);

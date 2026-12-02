@@ -12,6 +12,13 @@ import { VIDEO_COLOR_SPACE, makeConversionBindGroup } from './gpuConversion';
  * Qualcomm device, so each one is imported once and kept, with the external
  * texture over it: a frame only begins and ends an access to it (see
  * convertFrameAndroid).
+ *
+ * An import holds its buffer, and a decoder's buffers are allocated once it
+ * is opened: about 20 of them, 3 MB each in 1080p, 12 MB in 4K. Once the
+ * decoder is closed (at the end of its item) or opened again (a seek), they
+ * are never rendered into again, and are released as soon as the frames say
+ * so (see DecodedFrame.generation, takeEndedBuffers). `MAX_BUFFERS` and
+ * `MAX_UNUSED_FRAMES` only bound what a decoder keeps rendering into.
  */
 
 /** A decoder buffer imported into Skia's device. */
@@ -31,6 +38,8 @@ export type ImportedBuffer = {
   height: number;
   /** The rotation the external texture applies. */
   rotation: number;
+  /** The session of the decoder that rendered the buffer (see DecodedFrame.generation). */
+  generation: number;
   /** The bind group of the conversion pass sampling the buffer. */
   bindGroup: GPUBindGroup;
   /** The last frame (see ImportedBuffers.frameIndex) that used the buffer. */
@@ -79,12 +88,38 @@ export const forgetImportedBuffer = (
 };
 
 /**
+ * Takes out of `imported` (and returns) the buffers its decoder no longer
+ * renders into, for a frame of the decoder session `generation`: the buffers
+ * of the earlier sessions but `keep` (the frame's own, still to convert), or,
+ * with `all` (the session has ended and its frame was converted), all of
+ * them. The caller releases them.
+ */
+export const takeEndedBuffers = (
+  imported: ImportedBuffers,
+  generation: number,
+  all: boolean,
+  keep: bigint | undefined
+): ImportedBuffer[] => {
+  'worklet';
+  const ended: ImportedBuffer[] = [];
+  const { buffers } = imported;
+  for (let i = buffers.length - 1; i >= 0; i--) {
+    const buffer = buffers[i]!;
+    if (all || (buffer.generation !== generation && buffer.handle !== keep)) {
+      ended.push(buffer);
+      buffers.splice(i, 1);
+    }
+  }
+  return ended;
+};
+
+/**
  * Returns the buffer `handle` imported as an external texture rotated by
- * `rotation`: the one imported by an earlier frame, or imported now, its
- * conversion pass sampled with the uniforms of `uniformBuffer`. Counts a
- * frame of the key, and releases the buffers no frame used for
- * `MAX_UNUSED_FRAMES` frames, and the least recently used one past
- * `MAX_BUFFERS`.
+ * `rotation`: the one imported by an earlier frame, or imported now for a
+ * frame of the decoder session `generation`, its conversion pass sampled with
+ * the uniforms of `uniformBuffer`. Counts a frame of the key, and releases
+ * the buffers no frame used for `MAX_UNUSED_FRAMES` frames, and the least
+ * recently used one past `MAX_BUFFERS`.
  */
 export const getImportedBuffer = (
   device: GPUDevice,
@@ -92,6 +127,7 @@ export const getImportedBuffer = (
   imported: ImportedBuffers,
   handle: bigint,
   rotation: number,
+  generation: number,
   uniformBuffer: GPUBuffer
 ): ImportedBuffer => {
   'worklet';
@@ -155,6 +191,7 @@ export const getImportedBuffer = (
     width: nativeBuffer.width,
     height: nativeBuffer.height,
     rotation,
+    generation,
     bindGroup: makeConversionBindGroup(device, externalTexture, uniformBuffer),
     lastUse: frameIndex,
   };

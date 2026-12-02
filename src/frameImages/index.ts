@@ -3,7 +3,8 @@ import { Skia } from 'react-native-skia';
 import type { DecodedFrame, VideoFrame } from '../types';
 import { IS_ANDROID, type FrameImageContext } from './context';
 import { convertFrameAndroid, convertFrameIOS } from './convertFrame';
-import { getFrameSlots, releaseSlots } from './frameSlots';
+import { getFrameSlots, releaseBuffersLater, releaseSlots } from './frameSlots';
+import { takeEndedBuffers } from './importedBuffers';
 
 /**
  * Turns the frames the native decoders hand out into Skia images.
@@ -63,13 +64,30 @@ export const makeVideoFrame = (
   // A producer hands out its current frame again until a new one is decoded:
   // without its buffer once released (iOS), or with the same id (Android).
   // It is already in the texture.
-  if (
+  const converted =
     slot.image != null &&
-    (buffer == null || (frameId != null && frameId === slot.frameId))
-  ) {
+    (buffer == null || (frameId != null && frameId === slot.frameId));
+
+  // Android: the buffers of the decoder sessions before the frame's are never
+  // rendered into again, nor, once the frame's session has ended and the
+  // frame is converted, any of its decoder's.
+  if (slot.importedBuffers != null && frame.generation != null) {
+    releaseBuffersLater(
+      key,
+      slot.device,
+      takeEndedBuffers(
+        slot.importedBuffers,
+        frame.generation,
+        converted && frame.decoderReleased === true,
+        buffer
+      )
+    );
+  }
+
+  if (converted) {
     frame.release?.();
     return {
-      image: slot.image,
+      image: slot.image!,
       texture: slot.texture!,
       width: frame.width,
       height: frame.height,

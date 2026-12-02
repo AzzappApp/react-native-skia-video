@@ -121,6 +121,14 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
 
   private boolean released = false;
 
+  /**
+   * Counts the openings and closings of the decoder: odd while it is open. A decoder renders into
+   * buffers of its own, allocated once it is created: once it is closed, or opened again, the
+   * buffers of the frames it rendered are never rendered into again (see
+   * {@link VideoFrame#isDecoderReleased}). Written under the lock, read without it.
+   */
+  private volatile int generation = 0;
+
   private Surface surface;
 
   private final Stack<Frame> freeFrames = new Stack<>();
@@ -239,6 +247,7 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
       opening = false;
       if (!released) {
         this.codec = codec;
+        generation++;
         lastRenderedTimeUs = Long.MIN_VALUE;
         seekExtractor(compositionTimeUs);
         return true;
@@ -297,6 +306,7 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
       // one.
       codec = this.codec;
       this.codec = null;
+      generation++;
       started = false;
       freeFrames.addAll(pendingFrames);
       pendingFrames.clear();
@@ -427,6 +437,14 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
    */
   public int getRotation() {
     return rotation;
+  }
+
+  /**
+   * @return the count of the openings and closings of the decoder, odd while it is open (see
+   * {@link #generation})
+   */
+  public int getGeneration() {
+    return generation;
   }
 
   @Override
