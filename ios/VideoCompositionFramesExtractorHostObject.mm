@@ -357,13 +357,15 @@ void VideoCompositionFramesExtractorHostObject::init() {
           player.automaticallyWaitsToMinimizeStalling = NO;
           // a volume set before init applies from the first sample
           player.volume = volume;
+          CMTime position;
           @synchronized(clockLock) {
             audioPlayer = player;
-            if (CMTimeCompare(pausePosition, kCMTimeZero) > 0) {
-              [audioPlayer seekToTime:pausePosition
-                      toleranceBefore:kCMTimeZero
-                       toleranceAfter:kCMTimeZero];
-            }
+            position = pausePosition;
+          }
+          if (CMTimeCompare(position, kCMTimeZero) > 0) {
+            [player seekToTime:position
+                toleranceBefore:kCMTimeZero
+                 toleranceAfter:kCMTimeZero];
           }
         }
       }
@@ -398,7 +400,11 @@ void VideoCompositionFramesExtractorHostObject::init() {
 // the assets: reading the clock would wait for it. Lock order: `lock`, then
 // `clockLock`.
 
+// The audio player is driven outside of `clockLock`: getCurrentTime, called
+// by the UI thread at every frame, would wait for it.
+
 void VideoCompositionFramesExtractorHostObject::play() {
+  AVPlayer* player;
   @synchronized(clockLock) {
     // Already playing: nothing to do. Without an audio player, the clock
     // would restart from a zero pausePosition: a seek followed by play would
@@ -406,13 +412,20 @@ void VideoCompositionFramesExtractorHostObject::play() {
     if (isPlaying) {
       return;
     }
-    if (audioPlayer) {
-      if (CMTimeGetSeconds(audioPlayer.currentTime) >= composition->duration) {
-        [audioPlayer seekToTime:kCMTimeZero
-                toleranceBefore:kCMTimeZero
-                 toleranceAfter:kCMTimeZero];
-      }
-      [audioPlayer play];
+    player = audioPlayer;
+  }
+  // Before the clock starts: once it does, the audio player is the clock.
+  if (player) {
+    if (CMTimeGetSeconds(player.currentTime) >= composition->duration) {
+      [player seekToTime:kCMTimeZero
+          toleranceBefore:kCMTimeZero
+           toleranceAfter:kCMTimeZero];
+    }
+    [player play];
+  }
+  @synchronized(clockLock) {
+    if (isPlaying) {
+      return;
     }
     startDate =
         [NSDate dateWithTimeIntervalSinceNow:-CMTimeGetSeconds(pausePosition)];
@@ -422,6 +435,7 @@ void VideoCompositionFramesExtractorHostObject::play() {
 }
 
 void VideoCompositionFramesExtractorHostObject::pause() {
+  AVPlayer* player;
   @synchronized(clockLock) {
     if (!isPlaying) {
       return;
@@ -429,10 +443,9 @@ void VideoCompositionFramesExtractorHostObject::pause() {
     pausePosition = getCurrentTime();
     isPlaying = false;
     pausedFramesDecoded = false;
-    if (audioPlayer) {
-      [audioPlayer pause];
-    }
+    player = audioPlayer;
   }
+  [player pause];
 }
 
 void VideoCompositionFramesExtractorHostObject::seekTo(CMTime time) {

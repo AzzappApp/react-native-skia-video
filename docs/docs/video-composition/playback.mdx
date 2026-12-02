@@ -119,7 +119,8 @@ useAnimatedReaction(
 
   Use the size the video is drawn at, not the view's: a landscape clip
   drawn to fill a portrait preview (cover) or zoomed in is drawn bigger than
-  the view, and needs a bigger cap (here the view's height × 16/9).
+  the view, and needs a bigger cap (here the view's height × 16/9 ×
+  `PixelRatio.get()`).
 
   - iOS: the decoder itself outputs frames at that size, which also shrinks
     its buffers.
