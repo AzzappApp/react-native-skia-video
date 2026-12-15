@@ -16,6 +16,8 @@ VideoCompositionFramesExtractorHostObject::
         std::shared_ptr<VideoComposition> videoComposition)
     : EventEmitter(runtime, callInvoker), composition(videoComposition) {
   lock = [[NSObject alloc] init];
+  transportLock = [[NSObject alloc] init];
+  clockLock = [[NSObject alloc] init];
 }
 
 VideoCompositionFramesExtractorHostObject::
@@ -172,7 +174,9 @@ jsi::Value VideoCompositionFramesExtractorHostObject::get(
   } else if (propName == "volume") {
     return jsi::Value(released.test() ? 0 : (double)volume);
   } else if (propName == "isPlaying") {
-    return jsi::Value(!released.test() && isPlaying);
+    @synchronized(clockLock) {
+      return jsi::Value(!released.test() && isPlaying);
+    }
   }
   return jsi::Value::undefined();
 }
@@ -240,66 +244,83 @@ void VideoCompositionFramesExtractorHostObject::decodeFrames() {
   auto errorsMutexPtr = &errorsMutex;
   auto errorsPtr = &errors;
   std::vector<std::shared_ptr<VideoCompositionItemDecoder>> closing;
-  @synchronized(lock) {
-    if (released.test() || !initialized) {
-      return;
-    }
-    if (!isPlaying && pausedFramesDecoded) {
-      return;
-    }
-    auto currentTime = getCurrentTime();
-    if (CMTimeGetSeconds(currentTime) >= composition->duration) {
-      if (!completeEmitted) {
-        completeEmitted = true;
-        emit("complete", jsi::Value::null());
-      }
-      if (isLooping) {
-        currentTime = kCMTimeZero;
-        startDate = [NSDate date];
-        if (audioPlayer) {
-          [audioPlayer seekToTime:kCMTimeZero
-                  toleranceBefore:kCMTimeZero
-                   toleranceAfter:kCMTimeZero
-                completionHandler:^(BOOL){
-                }];
-        }
-      } else {
-        isPlaying = false;
-        if (audioPlayer) {
-          [audioPlayer pause];
-        }
+  // Before `lock`, never after: play and pause wait for the pass to be done
+  // with the clock, the clock read below is still the clock's when the end of
+  // the composition stops or loops it. Waiting for play here, the UI thread is
+  // not kept waiting for `lock`.
+  @synchronized(transportLock) {
+    @synchronized(lock) {
+      if (released.test() || !initialized) {
         return;
       }
-    } else {
-      completeEmitted = false;
-    }
-    for (const auto& entry : itemDecoders) {
-      auto decoder = entry.second;
-      if (!decoder) {
-        continue;
+      bool playing;
+      CMTime currentTime;
+      @synchronized(clockLock) {
+        playing = isPlaying;
+        currentTime = getCurrentTime();
       }
-      auto decodingTime = getDecodingTime(*decoder->getItem(), currentTime);
-      if (!decodingTime) {
-        // Not decoded: the reader and its frames are released, below.
-        closing.push_back(decoder);
-        continue;
+      if (!playing && pausedFramesDecoded) {
+        return;
       }
-      // The generation is read under the lock seekTo and release take: a
-      // seek or a release made before the decoding starts cancels it (see
-      // advanceDecoder).
-      CMTime time = *decodingTime;
-      bool nextLoop = decodesNextLoop(*decoder->getItem());
-      uint64_t generation = decoder->getGeneration();
-      dispatch_group_async(group, decodingQueue, ^{
-        try {
-          decoder->advanceDecoder(time, nextLoop, generation);
-        } catch (NSError* error) {
-          std::lock_guard<std::mutex> errorsLock(*errorsMutexPtr);
-          errorsPtr->push_back(error);
+      if (CMTimeGetSeconds(currentTime) >= composition->duration) {
+        if (!completeEmitted) {
+          completeEmitted = true;
+          emit("complete", jsi::Value::null());
         }
-      });
+        if (isLooping) {
+          currentTime = kCMTimeZero;
+          @synchronized(clockLock) {
+            startDate = [NSDate date];
+          }
+          if (audioPlayer) {
+            [audioPlayer seekToTime:kCMTimeZero
+                    toleranceBefore:kCMTimeZero
+                     toleranceAfter:kCMTimeZero
+                  completionHandler:^(BOOL){
+                  }];
+          }
+        } else {
+          @synchronized(clockLock) {
+            isPlaying = false;
+          }
+          // Under transportLock: a play() made since the clock was read would
+          // have its audio player paused here, and the clock frozen with it.
+          if (audioPlayer) {
+            [audioPlayer pause];
+          }
+          return;
+        }
+      } else {
+        completeEmitted = false;
+      }
+      for (const auto& entry : itemDecoders) {
+        auto decoder = entry.second;
+        if (!decoder) {
+          continue;
+        }
+        auto decodingTime = getDecodingTime(*decoder->getItem(), currentTime);
+        if (!decodingTime) {
+          // Not decoded: the reader and its frames are released, below.
+          closing.push_back(decoder);
+          continue;
+        }
+        // The generation is read under the lock seekTo and release take: a
+        // seek or a release made before the decoding starts cancels it (see
+        // advanceDecoder).
+        CMTime time = *decodingTime;
+        bool nextLoop = decodesNextLoop(*decoder->getItem());
+        uint64_t generation = decoder->getGeneration();
+        dispatch_group_async(group, decodingQueue, ^{
+          try {
+            decoder->advanceDecoder(time, nextLoop, generation);
+          } catch (NSError* error) {
+            std::lock_guard<std::mutex> errorsLock(*errorsMutexPtr);
+            errorsPtr->push_back(error);
+          }
+        });
+      }
+      pausedFramesDecoded = !playing;
     }
-    pausedFramesDecoded = !isPlaying;
   }
   // Outside of the lock decodeCompositionFrames takes on the UI thread:
   // cancelling a reader takes a while.
@@ -316,6 +337,7 @@ void VideoCompositionFramesExtractorHostObject::decodeFrames() {
 }
 
 void VideoCompositionFramesExtractorHostObject::init() {
+  bool playNow = false;
   @synchronized(lock) {
     if (released.test()) {
       return;
@@ -340,15 +362,20 @@ void VideoCompositionFramesExtractorHostObject::init() {
           if (audioComposition.audioMix) {
             playerItem.audioMix = audioComposition.audioMix;
           }
-          audioPlayer = [AVPlayer playerWithPlayerItem:playerItem];
-          audioPlayer.actionAtItemEnd = AVPlayerActionAtItemEndNone;
-          audioPlayer.automaticallyWaitsToMinimizeStalling = NO;
+          AVPlayer* player = [AVPlayer playerWithPlayerItem:playerItem];
+          player.actionAtItemEnd = AVPlayerActionAtItemEndNone;
+          player.automaticallyWaitsToMinimizeStalling = NO;
           // a volume set before init applies from the first sample
-          audioPlayer.volume = volume;
-          if (CMTimeCompare(pausePosition, kCMTimeZero) > 0) {
-            [audioPlayer seekToTime:pausePosition
-                    toleranceBefore:kCMTimeZero
-                     toleranceAfter:kCMTimeZero];
+          player.volume = volume;
+          CMTime position;
+          @synchronized(clockLock) {
+            audioPlayer = player;
+            position = pausePosition;
+          }
+          if (CMTimeCompare(position, kCMTimeZero) > 0) {
+            [player seekToTime:position
+                toleranceBefore:kCMTimeZero
+                 toleranceAfter:kCMTimeZero];
           }
         }
       }
@@ -358,71 +385,119 @@ void VideoCompositionFramesExtractorHostObject::init() {
       // composition rebuilds it) applies to them too.
     } catch (NSError* error) {
       itemDecoders.clear();
-      audioPlayer = nil;
+      @synchronized(clockLock) {
+        audioPlayer = nil;
+      }
       emit("error", [=](jsi::Runtime& runtime) -> jsi::Value {
         return RNSkiaVideo::NSErrorToJSI(runtime, error);
       });
       return;
     }
     initialized = true;
-    if (playWhenReady) {
-      play();
-    }
-    this->emit("ready", jsi::Value::null());
+    playNow = playWhenReady;
   }
+  // Outside of `lock`: play takes transportLock, which comes before it.
+  if (playNow) {
+    play();
+  }
+  this->emit("ready", jsi::Value::null());
 }
 
+// The clock (startDate, pausePosition, isPlaying) is read and written under
+// `clockLock`, and so is `audioPlayer` by getCurrentTime: play, pause and
+// seekTo run on the JS thread, getCurrentTime on the UI thread and the
+// decoder queue, which also stops the clock at the end of the composition.
+// startDate is a strong reference: read while another thread replaced it, it
+// could be read once released. Not `lock`, which init holds while it opens
+// the assets: reading the clock would wait for it.
+//
+// The audio player is driven outside of `clockLock`: getCurrentTime, called
+// by the UI thread at every frame, would wait for it. play, pause and the end
+// of the composition (decodeFrames) drive it, and change the clock, under
+// `transportLock` instead: one at a time.
+//
+// Lock order: `transportLock`, `lock`, then `clockLock`.
+
 void VideoCompositionFramesExtractorHostObject::play() {
-  // Already playing: nothing to do. Without an audio player, the clock would
-  // restart from a zero pausePosition: a seek followed by play would land at
-  // the beginning instead.
-  if (isPlaying) {
-    return;
-  }
-  if (audioPlayer) {
-    if (CMTimeGetSeconds(audioPlayer.currentTime) >= composition->duration) {
-      [audioPlayer seekToTime:kCMTimeZero
-              toleranceBefore:kCMTimeZero
-               toleranceAfter:kCMTimeZero];
+  @synchronized(transportLock) {
+    AVPlayer* player;
+    @synchronized(clockLock) {
+      // Already playing: nothing to do. Without an audio player, the clock
+      // would restart from a zero pausePosition: a seek followed by play
+      // would land at the beginning instead.
+      if (isPlaying) {
+        return;
+      }
+      player = audioPlayer;
     }
-    [audioPlayer play];
+    // Before the clock starts: once it does, the audio player is the clock.
+    if (player) {
+      if (CMTimeGetSeconds(player.currentTime) >= composition->duration) {
+        [player seekToTime:kCMTimeZero
+            toleranceBefore:kCMTimeZero
+             toleranceAfter:kCMTimeZero];
+      }
+      [player play];
+    }
+    @synchronized(clockLock) {
+      startDate = [NSDate
+          dateWithTimeIntervalSinceNow:-CMTimeGetSeconds(pausePosition)];
+      pausePosition = kCMTimeZero;
+      isPlaying = true;
+    }
   }
-  startDate =
-      [NSDate dateWithTimeIntervalSinceNow:-CMTimeGetSeconds(pausePosition)];
-  pausePosition = kCMTimeZero;
-  isPlaying = true;
 }
 
 void VideoCompositionFramesExtractorHostObject::pause() {
-  if (!isPlaying) {
-    return;
-  }
-  pausePosition = getCurrentTime();
-  isPlaying = false;
-  pausedFramesDecoded = false;
-  if (audioPlayer) {
-    [audioPlayer pause];
+  @synchronized(transportLock) {
+    AVPlayer* player;
+    @synchronized(clockLock) {
+      if (!isPlaying) {
+        return;
+      }
+      pausePosition = getCurrentTime();
+      isPlaying = false;
+      pausedFramesDecoded = false;
+      player = audioPlayer;
+    }
+    [player pause];
   }
 }
 
 void VideoCompositionFramesExtractorHostObject::seekTo(CMTime time) {
-  if (isPlaying) {
-    startDate = [NSDate dateWithTimeIntervalSinceNow:-CMTimeGetSeconds(time)];
-  } else {
-    pausePosition = time;
-  }
-  if (audioPlayer) {
-    [audioPlayer seekToTime:time
-            toleranceBefore:kCMTimeZero
-             toleranceAfter:kCMTimeZero];
-  }
+  std::vector<std::shared_ptr<VideoCompositionItemDecoder>> decoders;
+  AVPlayer* player;
+  // Under `lock`, which decodeFrames reads the clock and the decoders'
+  // generations with: a pass that reads the clock from before the seek reads
+  // the generations from before it too, and is cancelled by the decoders'
+  // seek (see advanceDecoder).
   @synchronized(lock) {
-    for (const auto& entry : itemDecoders) {
-      entry.second->seekTo(time);
+    @synchronized(clockLock) {
+      if (isPlaying) {
+        startDate =
+            [NSDate dateWithTimeIntervalSinceNow:-CMTimeGetSeconds(time)];
+      } else {
+        pausePosition = time;
+      }
+      player = audioPlayer;
     }
-    // After the decoders' seek: a pass made before it decoded for nothing.
-    pausedFramesDecoded = false;
+    for (const auto& entry : itemDecoders) {
+      decoders.push_back(entry.second);
+    }
   }
+  if (player) {
+    [player seekToTime:time
+        toleranceBefore:kCMTimeZero
+         toleranceAfter:kCMTimeZero];
+  }
+  // Not under the lock, which decodeCompositionFrames takes on the UI thread
+  // at every frame: a decoder's seek waits for its decoding pass to give up
+  // (one frame), and cancels its reader.
+  for (const auto& decoder : decoders) {
+    decoder->seekTo(time);
+  }
+  // After the decoders' seek: a pass made before it decoded for nothing.
+  pausedFramesDecoded = false;
 }
 
 std::optional<CMTime>
@@ -448,43 +523,54 @@ bool VideoCompositionFramesExtractorHostObject::decodesNextLoop(
 }
 
 CMTime VideoCompositionFramesExtractorHostObject::getCurrentTime() {
-  if (isPlaying) {
-    // When the composition has audio, the audio player is the master clock.
-    if (audioPlayer) {
-      CMTime time = audioPlayer.currentTime;
-      if (CMTIME_IS_NUMERIC(time)) {
-        return time;
+  @synchronized(clockLock) {
+    if (isPlaying) {
+      // When the composition has audio, the audio player is the master clock.
+      if (audioPlayer) {
+        CMTime time = audioPlayer.currentTime;
+        if (CMTIME_IS_NUMERIC(time)) {
+          return time;
+        }
       }
+      NSTimeInterval elapsedTime =
+          [[NSDate date] timeIntervalSinceDate:startDate];
+      return CMTimeMakeWithSeconds(elapsedTime, NSEC_PER_SEC);
+    } else {
+      return pausePosition;
     }
-    NSTimeInterval elapsedTime =
-        [[NSDate date] timeIntervalSinceDate:startDate];
-    return CMTimeMakeWithSeconds(elapsedTime, NSEC_PER_SEC);
-  } else {
-    return pausePosition;
   }
 }
 
 void VideoCompositionFramesExtractorHostObject::release() {
+  std::vector<std::shared_ptr<VideoCompositionItemDecoder>> decoders;
   @synchronized(lock) {
     if (released.test_and_set()) {
       return;
     }
-    try {
-      for (const auto& entry : itemDecoders) {
-        auto decoder = entry.second;
-        if (decoder) {
-          entry.second->release();
-        }
+    for (const auto& entry : itemDecoders) {
+      if (entry.second) {
+        decoders.push_back(entry.second);
       }
-    } catch (...) {
     }
     itemDecoders.clear();
     currentFrames.clear();
-    if (audioPlayer) {
-      [audioPlayer pause];
-      [audioPlayer replaceCurrentItemWithPlayerItem:nil];
+    AVPlayer* player;
+    @synchronized(clockLock) {
+      player = audioPlayer;
       audioPlayer = nil;
     }
+    if (player) {
+      [player pause];
+      [player replaceCurrentItemWithPlayerItem:nil];
+    }
+  }
+  // Outside of the lock, as in seekTo: each waits for its decoding pass to
+  // give up, and cancels its reader.
+  try {
+    for (const auto& decoder : decoders) {
+      decoder->release();
+    }
+  } catch (...) {
   }
   removeAllListeners();
   if (displayLink != nullptr) {
