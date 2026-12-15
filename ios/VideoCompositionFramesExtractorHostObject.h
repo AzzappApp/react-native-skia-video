@@ -39,9 +39,13 @@ public:
 
 private:
   NSObject* lock;
+  // Serializes play, pause and the end of the composition (decodeFrames),
+  // which change the clock and drive the audio player (see play in the .mm).
+  // Taken before `lock`, never after.
+  NSObject* transportLock;
   // Guards the clock: startDate, pausePosition, isPlaying, and audioPlayer
-  // for getCurrentTime (see play in the .mm). Taken after `lock`, never
-  // before.
+  // for getCurrentTime (see play in the .mm). Taken after `lock` and
+  // `transportLock`, never before.
   NSObject* clockLock;
   std::shared_ptr<VideoComposition> composition;
   std::map<std::string, std::shared_ptr<VideoCompositionItemDecoder>>
