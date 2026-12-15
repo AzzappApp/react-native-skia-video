@@ -16,8 +16,14 @@ getOrCreateAsset(const std::string& path,
                          encoding:[NSString defaultCStringEncoding]];
   AVURLAsset* asset = assetCache ? assetCache[nsPath] : nil;
   if (!asset) {
-    asset = [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:nsPath]
-                                options:nil];
+    // Without precise timing, the duration of a VBR file (an MP3) can be an
+    // estimate: its track's time range would truncate the item, or shift the
+    // ones after it. Apple recommends it for assets put in a composition.
+    asset =
+        [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:nsPath]
+                            options:@{
+                              AVURLAssetPreferPreciseDurationAndTimingKey : @YES
+                            }];
     if (assetCache) {
       assetCache[nsPath] = asset;
     }
