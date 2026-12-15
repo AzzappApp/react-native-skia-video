@@ -1,6 +1,7 @@
 #include "VideoCompositionItemDecoder.h"
 
 #import "AVAssetTrackUtils.h"
+#import "AudioCompositionUtils.h"
 #import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
 
@@ -15,9 +16,7 @@ VideoCompositionItemDecoder::VideoCompositionItemDecoder(
   NSString* path =
       [NSString stringWithCString:item->path.c_str()
                          encoding:[NSString defaultCStringEncoding]];
-  asset = sharedAsset
-              ?: [AVURLAsset URLAssetWithURL:[NSURL fileURLWithPath:path]
-                                     options:nil];
+  asset = sharedAsset ?: getOrCreateAsset(item->path, nil);
   videoTrack = [[asset tracksWithMediaType:AVMediaTypeVideo] firstObject];
   if (!videoTrack) {
     throw [NSError
