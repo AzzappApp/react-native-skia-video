@@ -366,6 +366,87 @@ describe('makeVideoFrames with YUV frames', () => {
     });
   });
 
+  it('releases the buffers of a decoder opened again with its next frame, a few per frame', () => {
+    const { context, imports } = makeContext();
+    const key = makeKey();
+    const frame = (id: number, generation: number) => ({
+      ...makeYUVFrame(id, 0, 1920, 1080),
+      generation,
+    });
+    // The decoder renders into 4 buffers in turn.
+    for (let id = 1; id <= 4; id++) {
+      makeVideoFrames(context, key, { a: frame(id, 1) });
+    }
+    expect(imports).toHaveLength(4);
+    const released = () =>
+      imports.filter(({ memory }) => memory.destroy.mock.calls.length > 0)
+        .length;
+
+    // Opened again (a seek): new buffers, the old ones are never rendered
+    // into again.
+    makeVideoFrames(context, key, { a: frame(5, 3) });
+    expect(released()).toBe(0);
+    makeVideoFrames(context, key, { a: frame(6, 3) });
+    expect(released()).toBe(2);
+    makeVideoFrames(context, key, { a: frame(7, 3) });
+    expect(released()).toBe(4);
+    // Those of the new decoder are kept.
+    imports.slice(4).forEach(({ memory }) => {
+      expect(memory.destroy).not.toHaveBeenCalled();
+    });
+  });
+
+  it('releases every buffer of a closed decoder once its last frame is converted', () => {
+    const { context, imports } = makeContext();
+    const key = makeKey();
+    for (let id = 1; id <= 3; id++) {
+      makeVideoFrames(context, key, {
+        a: { ...makeYUVFrame(id, 0, 1920, 1080), generation: 1 },
+      });
+    }
+    const released = () =>
+      imports.filter(({ memory }) => memory.destroy.mock.calls.length > 0)
+        .length;
+
+    // The decoder is closed, its item still live: its last frame is handed
+    // out again, already converted.
+    const last = {
+      ...makeYUVFrame(3, 0, 1920, 1080),
+      generation: 1,
+      decoderReleased: true,
+    };
+    const result = makeVideoFrames(context, key, { a: last });
+    expect(result.a).toBeDefined();
+    expect(released()).toBe(0);
+    makeVideoFrames(context, key, { a: { ...last } });
+    expect(released()).toBe(2);
+    makeVideoFrames(context, key, { a: { ...last } });
+    expect(released()).toBe(3);
+    // Converted once: the frame needs none of them.
+    expect(imports).toHaveLength(3);
+  });
+
+  it('keeps the buffer of a frame acquired after its decoder was closed until it is converted', () => {
+    const { context, imports } = makeContext();
+    const key = makeKey();
+    makeVideoFrames(context, key, {
+      a: { ...makeYUVFrame(1, 0, 1920, 1080), generation: 1 },
+    });
+    // Rendered before the decoder was closed, handed out after: still to
+    // convert.
+    const late = {
+      ...makeYUVFrame(2, 0, 1920, 1080),
+      generation: 1,
+      decoderReleased: true,
+    };
+    makeVideoFrames(context, key, { a: late });
+    expect(imports).toHaveLength(2);
+    expect(imports[1]!.memory.beginAccess).toHaveBeenCalledTimes(1);
+    imports.forEach(({ memory }) => {
+      expect(memory.destroy).not.toHaveBeenCalled();
+    });
+  });
+
   it('leaves out the frame of an item that cannot be made, with onError', () => {
     const { context } = makeContext();
     const broken: DecodedFrame = {
