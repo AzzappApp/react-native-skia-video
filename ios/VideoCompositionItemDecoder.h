@@ -62,7 +62,8 @@ private:
   // taking it in acquireFrameForTime would park the drawing thread behind a
   // copyNextSampleBuffer loop. Sections under this one are short, nothing is
   // decoded inside them. Lock order: `lock`, then `framesMutex`;
-  // acquireFrameForTime takes `framesMutex` alone.
+  // acquireFrameForTime takes `framesMutex` alone, and so does releaseReader
+  // before it takes `lock`.
   std::mutex framesMutex;
   bool realTime = false;
   bool hasLooped = false;
