@@ -296,13 +296,11 @@ public class VideoCompositionDecoder {
       if (decoder == null) {
         continue;
       }
-      // Read before the frame is acquired: a frame acquired after the decoder was opened again is
-      // taken for one of the new decoder at worst, and its buffer kept by JS a little longer.
-      int generation = decoder.getGeneration();
       // The decoder of the frame handed out was closed or opened again: JS releases the buffers it
       // imported of it (the last frame of an item stays live a while after its decoder is closed).
       VideoFrame shownFrame = videoFrames.get(item.getId());
-      if (shownFrame != null && isDecoderReleased(shownFrame.getGeneration(), generation)) {
+      if (shownFrame != null
+        && isDecoderReleased(shownFrame.getGeneration(), decoder.getGeneration())) {
         shownFrame.markDecoderReleased();
       }
       int itemWidth = item.getWidth();
@@ -335,6 +333,12 @@ public class VideoCompositionDecoder {
       if (frameExtractor == null || !frameExtractor.decodeNextFrame()) {
         continue;
       }
+      // Read once the frame is acquired: a decoder bumps its generation before it renders (open)
+      // or once it no longer does (close). A frame of the previous decoder acquired late is taken at
+      // worst for one of the new one, its buffer kept by JS a little longer. Read before, a frame of
+      // the new decoder could be taken for one of the previous one: its buffer released by JS while
+      // the decoder still renders into it, imported again.
+      int generation = decoder.getGeneration();
       VideoFrame nextFrame = new VideoFrame(
         frameExtractor.getOutputBuffer(),
         frameWidth, frameHeight,
