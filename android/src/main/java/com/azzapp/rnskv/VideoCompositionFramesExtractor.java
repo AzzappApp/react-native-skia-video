@@ -592,6 +592,11 @@ public class VideoCompositionFramesExtractor {
           }
         }
       } catch (Exception error) {
+        // Before the error is dispatched, as release() does: JS disposes of the player on it. Stops
+        // frameCallback, which would otherwise keep posting renders to a looper that has quit.
+        releasing = true;
+        isPlaying = false;
+        mainHandler.post(VideoCompositionFramesExtractor.this::unwatchDisplay);
         eventDispatcher.dispatchEvent("error", error.getMessage());
       }
 
