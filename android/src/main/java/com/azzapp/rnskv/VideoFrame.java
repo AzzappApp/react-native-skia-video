@@ -21,6 +21,8 @@ public class VideoFrame {
   private final long timestampNs;
   private final Rect cropRect;
   private final int sourceRotation;
+  private final int generation;
+  private volatile boolean decoderReleased = false;
 
   public VideoFrame(
     HardwareBuffer hardwareBuffer,
@@ -30,12 +32,29 @@ public class VideoFrame {
     Rect cropRect,
     int sourceRotation
   ) {
+    this(hardwareBuffer, width, height, timestampNs, cropRect, sourceRotation, 0);
+  }
+
+  /**
+   * @param generation the generation of the decoder that rendered the frame (see
+   *                   {@link VideoCompositionItemDecoder#getGeneration})
+   */
+  public VideoFrame(
+    HardwareBuffer hardwareBuffer,
+    int width,
+    int height,
+    long timestampNs,
+    Rect cropRect,
+    int sourceRotation,
+    int generation
+  ) {
     this.hardwareBuffer = hardwareBuffer;
     this.width = width;
     this.height = height;
     this.timestampNs = timestampNs;
     this.cropRect = cropRect;
     this.sourceRotation = sourceRotation;
+    this.generation = generation;
   }
 
   /**
@@ -84,5 +103,31 @@ public class VideoFrame {
 
   public int getSourceRotation() {
     return sourceRotation;
+  }
+
+  /**
+   * @return the generation of the decoder that rendered the frame, 0 when the producer has no
+   * generations: JS keeps the decoder buffers it imported for the frames of the same generation
+   * only (see src/frameImages/importedBuffers.ts).
+   */
+  public int getGeneration() {
+    return generation;
+  }
+
+  /**
+   * @return whether the decoder that rendered the frame has been closed, or opened again, since:
+   * its buffers are never rendered into again, and JS releases what it imported of them once the
+   * frame is converted.
+   */
+  public boolean isDecoderReleased() {
+    return decoderReleased;
+  }
+
+  /**
+   * Marks the decoder that rendered the frame as closed, or opened again (see
+   * {@link #isDecoderReleased}).
+   */
+  public void markDecoderReleased() {
+    decoderReleased = true;
   }
 }
