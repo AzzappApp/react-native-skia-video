@@ -159,11 +159,16 @@ void VideoCompositionItemDecoder::advanceDecoder(
     // A release (a seek included) bumps the generation before it waits for
     // this lock: the pass gives up at its next frame rather than decoding to
     // its end, hundreds of milliseconds from a keyframe far before the target.
+    // A pass that read the generation after the bump, and took the lock
+    // before the release, gives up as well (see pendingReleases).
     uint64_t passGeneration = generation;
-    if (expectedGeneration && *expectedGeneration != passGeneration) {
+    auto isStale = [&] {
+      return generation != passGeneration || pendingReleases > 0;
+    };
+    if ((expectedGeneration && *expectedGeneration != passGeneration) ||
+        isStale()) {
       return;
     }
-    auto isStale = [&] { return generation != passGeneration; };
     CMTime startTime = CMTimeMakeWithSeconds(item->startTime, NSEC_PER_SEC);
     CMTime compositionStartTime =
         CMTimeMakeWithSeconds(item->compositionStartTime, NSEC_PER_SEC);
@@ -197,8 +202,9 @@ void VideoCompositionItemDecoder::advanceDecoder(
       std::lock_guard<std::mutex> frames(framesMutex);
       looped = hasLooped;
     }
+    // Not once stale: the release cancels the reader the pass would set up.
     if (decodeNextLoop && CMTimeCompare(endTime, inputPosition) < 0 &&
-        !looped) {
+        !looped && !isStale()) {
       setupReader(kCMTimeZero);
       {
         std::lock_guard<std::mutex> frames(framesMutex);
@@ -271,9 +277,9 @@ void VideoCompositionItemDecoder::advanceDecoder(
         // have promoted the next loop's frames in between, and a frame
         // appended to the list it just emptied would never be shown.
         std::lock_guard<std::mutex> frames(framesMutex);
-        // Checked under the mutex releaseReader drops the frames with, before
-        // it waits for this pass: a frame added after that would be handed
-        // out until the pass gives up.
+        // Checked under the mutex beginRelease drops the frames with, before
+        // the release waits for this pass: a frame added after that would be
+        // handed out until the pass gives up.
         if (isStale()) {
           CFRelease(sampleBuffer);
           break;
@@ -371,30 +377,35 @@ VideoCompositionItemDecoder::acquireFrameForTime(CMTime currentTime,
   return nullptr;
 }
 
-void VideoCompositionItemDecoder::seekTo(CMTime currentTime) {
-  // advanceDecoder sets the reader up again, at the time it decodes.
-  releaseReader(true);
+void VideoCompositionItemDecoder::seek(
+    const std::vector<std::shared_ptr<VideoCompositionItemDecoder>>& decoders) {
+  for (const auto& decoder : decoders) {
+    decoder->beginRelease();
+  }
+  // advanceDecoder sets the readers up again, at the time it decodes.
+  for (const auto& decoder : decoders) {
+    decoder->endRelease(true);
+  }
 }
 
 void VideoCompositionItemDecoder::release() {
-  releaseReader(false);
+  beginRelease();
+  endRelease(false);
 }
 
-void VideoCompositionItemDecoder::releaseReader(bool retryOpen) {
-  auto resetFrames = [this] {
-    std::lock_guard<std::mutex> frames(framesMutex);
-    releaseFrames();
-    hasLooped = false;
-    lastRequestedTime = kCMTimeInvalid;
-    lastFrameTime.reset();
-  };
+void VideoCompositionItemDecoder::beginRelease() {
   // Before the lock: a decoding pass holding it gives up at its next frame
-  // (see advanceDecoder), and one queued before is cancelled.
+  // (see advanceDecoder), and one queued before is cancelled. The count
+  // first: a pass that reads the new generation sees the release pending.
+  pendingReleases++;
   generation++;
   // Now rather than once the pass gave up: meanwhile, acquireFrameForTime
   // would hand out the frames from before a seek at the time after it (the
   // clock is already moved), the next loop's ones included.
   resetFrames();
+}
+
+void VideoCompositionItemDecoder::endRelease(bool retryOpen) {
   @synchronized(lock) {
     if (retryOpen) {
       openFailed = false;
@@ -406,7 +417,16 @@ void VideoCompositionItemDecoder::releaseReader(bool retryOpen) {
     // Again: the pass may have set the next loop's reader up meanwhile.
     resetFrames();
     currentFrame = nullptr;
+    pendingReleases--;
   }
+}
+
+void VideoCompositionItemDecoder::resetFrames() {
+  std::lock_guard<std::mutex> frames(framesMutex);
+  releaseFrames();
+  hasLooped = false;
+  lastRequestedTime = kCMTimeInvalid;
+  lastFrameTime.reset();
 }
 
 void VideoCompositionItemDecoder::releaseFrames() {

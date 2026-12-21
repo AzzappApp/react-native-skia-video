@@ -293,6 +293,9 @@ void VideoCompositionFramesExtractorHostObject::decodeFrames() {
       } else {
         completeEmitted = false;
       }
+      // Before the decoding starts: a pass that a seek cancels set it before
+      // the seek resets it (see seekTo), and is made again.
+      pausedFramesDecoded = !playing;
       for (const auto& entry : itemDecoders) {
         auto decoder = entry.second;
         if (!decoder) {
@@ -304,9 +307,10 @@ void VideoCompositionFramesExtractorHostObject::decodeFrames() {
           closing.push_back(decoder);
           continue;
         }
-        // The generation is read under the lock seekTo and release take: a
-        // seek or a release made before the decoding starts cancels it (see
-        // advanceDecoder).
+        // Read under `lock`, with the clock: a pass that read the clock from
+        // before a seek read the generation from before it too, and the
+        // decoders' seek, made outside of `lock`, cancels it (see seekTo and
+        // advanceDecoder). So does release, once it set `released`.
         CMTime time = *decodingTime;
         bool nextLoop = decodesNextLoop(*decoder->getItem());
         uint64_t generation = decoder->getGeneration();
@@ -319,7 +323,6 @@ void VideoCompositionFramesExtractorHostObject::decodeFrames() {
           }
         });
       }
-      pausedFramesDecoded = !playing;
     }
   }
   // Outside of the lock decodeCompositionFrames takes on the UI thread:
@@ -493,9 +496,7 @@ void VideoCompositionFramesExtractorHostObject::seekTo(CMTime time) {
   // Not under the lock, which decodeCompositionFrames takes on the UI thread
   // at every frame: a decoder's seek waits for its decoding pass to give up
   // (one frame), and cancels its reader.
-  for (const auto& decoder : decoders) {
-    decoder->seekTo(time);
-  }
+  VideoCompositionItemDecoder::seek(decoders);
   // After the decoders' seek: a pass made before it decoded for nothing.
   pausedFramesDecoded = false;
 }

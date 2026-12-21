@@ -7,6 +7,7 @@
 #import <list>
 #import <mutex>
 #import <optional>
+#import <vector>
 
 using namespace facebook;
 
@@ -29,7 +30,14 @@ public:
   void
   advanceDecoder(CMTime currentTime, bool decodeNextLoop = false,
                  std::optional<uint64_t> expectedGeneration = std::nullopt);
-  void seekTo(CMTime currentTime);
+  // Seeks the decoders of a composition: releases them (see release), and
+  // the next advanceDecoder of each sets its reader up again where the
+  // composition is, even one that could not be set up. Every decoder drops
+  // its frames before any waits for its decoding pass: meanwhile, one would
+  // hand out its frames from before the seek at the time after it.
+  static void
+  seek(const std::vector<std::shared_ptr<VideoCompositionItemDecoder>>&
+           decoders);
   // The latest frame due at `currentTime` that was not handed out yet, or
   // null: a frame is due once its timestamp is reached, or slightly before
   // (see isFrameDue in the .mm). With `force`, the first decoded frame if
@@ -62,8 +70,8 @@ private:
   // taking it in acquireFrameForTime would park the drawing thread behind a
   // copyNextSampleBuffer loop. Sections under this one are short, nothing is
   // decoded inside them. Lock order: `lock`, then `framesMutex`;
-  // acquireFrameForTime takes `framesMutex` alone, and so does releaseReader
-  // before it takes `lock`.
+  // acquireFrameForTime takes `framesMutex` alone, and so does beginRelease,
+  // before endRelease takes `lock`.
   std::mutex framesMutex;
   bool realTime = false;
   bool hasLooped = false;
@@ -71,6 +79,10 @@ private:
   // until the next seek.
   bool openFailed = false;
   std::atomic<uint64_t> generation{0};
+  // The releases that bumped the generation and have not cancelled the reader
+  // yet: a pass that read the generation after the bump gives up too, rather
+  // than decoding with that reader while the release waits for it.
+  std::atomic<int> pendingReleases{0};
   std::shared_ptr<VideoCompositionItem> item;
   double width;
   double height;
@@ -90,9 +102,16 @@ private:
   std::shared_ptr<VideoFrame> currentFrame;
 
   void setupReader(CMTime initialTime);
-  // release(), and, with `retryOpen`, has the next advanceDecoder try to set
-  // up a reader that could not be set up (a seek).
-  void releaseReader(bool retryOpen);
+  // A release in two steps (see seek), each beginRelease followed by one
+  // endRelease. beginRelease has the decoding pass give up and drops the
+  // frames, without waiting for the pass.
+  void beginRelease();
+  // Waits for the decoding pass (one frame) and cancels the reader. With
+  // `retryOpen`, the next advanceDecoder tries to set up a reader that could
+  // not be set up (a seek).
+  void endRelease(bool retryOpen);
+  // Drops both frame lists and what acquireFrameForTime kept of them.
+  void resetFrames();
   // Releases both frame lists. Callers hold `framesMutex`.
   void releaseFrames();
   double mapSourceTimeToTarget(CMTime sourceTime);
