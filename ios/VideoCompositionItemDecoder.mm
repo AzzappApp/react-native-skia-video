@@ -43,13 +43,23 @@ void VideoCompositionItemDecoder::setupReader(CMTime initialTime) {
   }
 
   auto startTime = CMTimeMakeWithSeconds(item->startTime, NSEC_PER_SEC);
-  auto position = CMTimeMakeWithSeconds(
-      MAX((CMTimeGetSeconds(initialTime) - item->compositionStartTime), 0),
-      NSEC_PER_SEC);
+  double local =
+      MAX((CMTimeGetSeconds(initialTime) - item->compositionStartTime), 0);
+  double within = local;
+  double passage = item->duration;
+  cycleStart = item->compositionStartTime;
+  if (item->loops()) {
+    // position the reader inside the cycle that contains initialTime; past
+    // the passage, the reader has nothing left to read (the last frame
+    // holds) until advanceDecoder prepares the next cycle
+    double cycle = floor(local / item->loopPeriod);
+    within = MIN(local - cycle * item->loopPeriod, item->loopDuration);
+    passage = item->loopDuration;
+    cycleStart = item->compositionStartTime + cycle * item->loopPeriod;
+  }
   assetReader.timeRange = CMTimeRangeMake(
-      CMTimeAdd(startTime, position),
-      CMTimeSubtract(CMTimeMakeWithSeconds(item->duration, NSEC_PER_SEC),
-                     position));
+      CMTimeAdd(startTime, CMTimeMakeWithSeconds(within, NSEC_PER_SEC)),
+      CMTimeMakeWithSeconds(MAX(passage - within, 0), NSEC_PER_SEC));
 
   // NV12 is the decoder's native output: requesting BGRA would make
   // VideoToolbox convert every frame. The YUV to RGB conversion happens on the
@@ -150,6 +160,13 @@ double VideoCompositionItemDecoder::mapSourceTimeToTarget(CMTime sourceTime) {
 }
 
 #define DECODER_INPUT_TIME_ADVANCE 0.1
+// A looping item switches to its next cycle this long after its passage
+// ended: the consumer has had a tick to acquire the passage's last frame.
+#define LOOP_SWITCH_DELAY 0.1
+
+double VideoCompositionItemDecoder::passageSeconds() const {
+  return item->loops() ? item->loopDuration : item->duration;
+}
 
 void VideoCompositionItemDecoder::advanceDecoder(
     CMTime currentTime, bool decodeNextLoop,
@@ -168,17 +185,59 @@ void VideoCompositionItemDecoder::advanceDecoder(
         isStale()) {
       return;
     }
+    if (item->loops()) {
+      double now = CMTimeGetSeconds(currentTime);
+      double nextCycleStart = cycleStart + item->loopPeriod;
+      double itemEnd = item->compositionStartTime + item->duration;
+      bool jumpedBack = lastAdvanceTime >= 0 && now < lastAdvanceTime - 0.5;
+      lastAdvanceTime = now;
+      if (jumpedBack) {
+        // the composition wrapped (or the clock jumped back): reposition the
+        // reader where the clock is — explicit seeks come through seek
+        {
+          std::lock_guard<std::mutex> frames(framesMutex);
+          releaseFrames();
+          // the frames start over: no previous frame to be early against
+          lastFrameTime.reset();
+        }
+        try {
+          setupReader(currentTime);
+        } catch (...) {
+          return;
+        }
+      } else if (now - cycleStart > item->loopDuration + LOOP_SWITCH_DELAY &&
+                 nextCycleStart < itemEnd) {
+        // passage exhausted and another cycle lies within the item's life:
+        // prepare the reader for it now — its first frame is decoded during
+        // the hold while the consumer keeps showing the last one (a frame is
+        // only acquired once its time comes). A clock already past that
+        // cycle (long stall) goes straight to the cycle containing it.
+        {
+          std::lock_guard<std::mutex> frames(framesMutex);
+          releaseFrames();
+          // the frames start over: no previous frame to be early against
+          lastFrameTime.reset();
+        }
+        try {
+          setupReader(
+              now >= nextCycleStart
+                  ? currentTime
+                  : CMTimeMakeWithSeconds(nextCycleStart, NSEC_PER_SEC));
+        } catch (...) {
+          return;
+        }
+      }
+    }
     CMTime startTime = CMTimeMakeWithSeconds(item->startTime, NSEC_PER_SEC);
-    CMTime compositionStartTime =
-        CMTimeMakeWithSeconds(item->compositionStartTime, NSEC_PER_SEC);
+    CMTime cycleStartTime = CMTimeMakeWithSeconds(cycleStart, NSEC_PER_SEC);
     CMTime position =
-        CMTimeAdd(startTime, CMTimeSubtract(currentTime, compositionStartTime));
+        CMTimeAdd(startTime, CMTimeSubtract(currentTime, cycleStartTime));
     CMTime inputPosition =
         realTime
             ? CMTimeAdd(position, CMTimeMakeWithSeconds(
                                       DECODER_INPUT_TIME_ADVANCE, NSEC_PER_SEC))
             : position;
-    CMTime duration = CMTimeMakeWithSeconds(item->duration, NSEC_PER_SEC);
+    CMTime duration = CMTimeMakeWithSeconds(passageSeconds(), NSEC_PER_SEC);
     CMTime endTime = CMTimeAdd(startTime, duration);
 
     // Opened where the composition is: on its first call, after a seek or
@@ -202,8 +261,10 @@ void VideoCompositionItemDecoder::advanceDecoder(
       looped = hasLooped;
     }
     // Not once stale: the release cancels the reader the pass would set up.
-    if (decodeNextLoop && CMTimeCompare(endTime, inputPosition) < 0 &&
-        !looped && !isStale()) {
+    // The composition-loop pre-decode is for items that end with the
+    // composition; a looping item repositions itself when the clock wraps.
+    if (decodeNextLoop && !item->loops() &&
+        CMTimeCompare(endTime, inputPosition) < 0 && !looped && !isStale()) {
       setupReader(kCMTimeZero);
       {
         std::lock_guard<std::mutex> frames(framesMutex);
@@ -329,13 +390,9 @@ static bool isFrameDue(double frameTime,
 std::shared_ptr<VideoFrame>
 VideoCompositionItemDecoder::acquireFrameForTime(CMTime currentTime,
                                                  bool force) {
-  CMTime position = CMTimeAdd(
-      CMTimeMakeWithSeconds(item->startTime, NSEC_PER_SEC),
-      CMTimeMakeWithSeconds(
-          MAX((CMTimeGetSeconds(currentTime) - item->compositionStartTime), 0),
-          NSEC_PER_SEC));
-
   CMSampleBufferRef nextFrame = nil;
+  // Everything that reads or mutates the frame lists happens here, under the
+  // lock advanceDecoder takes to append to them (see the header).
   {
     std::lock_guard<std::mutex> frames(framesMutex);
     if (hasLooped && CMTIME_IS_VALID(lastRequestedTime) &&
@@ -350,6 +407,16 @@ VideoCompositionItemDecoder::acquireFrameForTime(CMTime currentTime,
       lastFrameTime.reset();
     }
     lastRequestedTime = currentTime;
+
+    // relative to the reader's cycle; for a looping item whose next cycle is
+    // prepared ahead, the offset is negative and no frame is consumed yet
+    double offset = CMTimeGetSeconds(currentTime) - cycleStart;
+    if (!item->loops()) {
+      offset = MAX(offset, 0);
+    }
+    CMTime position =
+        CMTimeAdd(CMTimeMakeWithSeconds(item->startTime, NSEC_PER_SEC),
+                  CMTimeMakeWithSeconds(offset, NSEC_PER_SEC));
 
     auto it = decodedFrames.begin();
     while (it != decodedFrames.end()) {
@@ -415,6 +482,7 @@ void VideoCompositionItemDecoder::endRelease(bool retryOpen) {
     }
     // Again: the pass may have set the next loop's reader up meanwhile.
     resetFrames();
+    lastAdvanceTime = -1;
     currentFrame = nullptr;
     pendingReleases--;
   }

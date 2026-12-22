@@ -58,7 +58,10 @@ public class VideoCompositionItemDecoderTest {
     final List<String> violations = new ArrayList<>();
 
     Player(double speed, long startUs) throws Exception {
-      VideoComposition.Item item = new VideoComposition.Item("item", "/video.mp4", 0, 0, 10);
+      this(new VideoComposition.Item("item", "/video.mp4", 0, 0, 10), speed, startUs);
+    }
+
+    Player(VideoComposition.Item item, double speed, long startUs) throws Exception {
       decoder = new VideoCompositionItemDecoder(item, false);
       decoder.prepare();
       decoder.setSurface(new Surface());
@@ -278,6 +281,119 @@ public class VideoCompositionItemDecoderTest {
       MediaExtractor.opened - opened == 2, (MediaExtractor.opened - opened) + " times");
   }
 
+  // The looping item: from 0.5 s to 20 s of the composition, 1 s of the file from 5 ms before its
+  // frame 73 (between two sync samples), every 1.5 s.
+  private static final long LOOP_ITEM_START_US = 500_000;
+  private static final long LOOP_ITEM_DURATION_US = 19_500_000;
+  private static final long LOOP_START_US = 73 * FRAME_US - 5_000;
+  private static final long LOOP_DURATION_US = 1_000_000;
+  private static final long LOOP_PERIOD_US = 1_500_000;
+
+  private static VideoComposition.Item loopingItem() throws Exception {
+    VideoComposition.Item item = new VideoComposition.Item("loop", "/video.mp4",
+      LOOP_ITEM_START_US / 1e6, LOOP_START_US / 1e6, LOOP_ITEM_DURATION_US / 1e6);
+    // Set by the JNI code, from the item in JS (see VideoComposition.cpp).
+    for (Object[] field : new Object[][] {
+      {"loopPeriod", LOOP_PERIOD_US / 1e6}, {"loopDuration", LOOP_DURATION_US / 1e6}}) {
+      java.lang.reflect.Field itemField =
+        VideoComposition.Item.class.getDeclaredField((String) field[0]);
+      itemField.setAccessible(true);
+      itemField.setDouble(item, (double) field[1]);
+    }
+    return item;
+  }
+
+  /** The frame of the looping item at a position: of its cycle, the last one held in the gap. */
+  private static long loopFrameAt(long positionUs) {
+    long cycleTimeUs = Math.max(0, positionUs - LOOP_ITEM_START_US) % LOOP_PERIOD_US;
+    // The last frame of the passage is not after its end, even due early.
+    long lastUs = (LOOP_START_US + LOOP_DURATION_US) / FRAME_US * FRAME_US;
+    return Math.min(lastUs, frameAt(LOOP_START_US + cycleTimeUs));
+  }
+
+  /**
+   * Plays the looping item for `refreshes` refreshes, with the frame of each position shown, two
+   * frames late at most. `settling` refreshes are not checked: those a seek takes.
+   */
+  private static void checkLoop(String name, Player player, int refreshes, int settling) {
+    List<String> late = new ArrayList<>();
+    for (int i = 0; i < refreshes; i++) {
+      player.refresh(true);
+      // At the start of a cycle, the last frame of the previous one may still be shown.
+      boolean inStep = false;
+      for (int k = 0; k <= 4 && !inStep; k++) {
+        inStep = player.shownUs == loopFrameAt(player.positionUs - k * REFRESH_US);
+      }
+      if (i >= settling && !inStep) {
+        late.add("frame " + player.shownUs + " at " + player.positionUs + ", expected "
+          + loopFrameAt(player.positionUs));
+      }
+    }
+    check(name, late.isEmpty(), describe(late));
+  }
+
+  /** An item that loops (see types.ts), from its start to its end, on one decoder. */
+  private static void loop(double speed) throws Exception {
+    String name = "loop, speed " + speed;
+    int codecs = MediaCodec.instances.size();
+    Player player = new Player(loopingItem(), speed, 0);
+    // Up to 60 ms before the end of the item, in its last cycle.
+    int refreshes = (int) ((LOOP_ITEM_START_US + LOOP_ITEM_DURATION_US - 60_000) / REFRESH_US);
+    checkLoop(name + ": every cycle in step", player, refreshes, 30);
+    long lastUs = LOOP_START_US + LOOP_DURATION_US;
+    check(name + ": no frame outside of the passage", player.codec.rendered.stream()
+      .allMatch(frameUs -> frameUs >= frameAt(LOOP_START_US) && frameUs <= lastUs),
+      "shown " + player.codec.rendered);
+    check(name + ": goes back once a cycle", player.backwardJumps == 12,
+      player.backwardJumps + " times");
+    check(name + ": one decoder", MediaCodec.instances.size() - codecs == 1,
+      (MediaCodec.instances.size() - codecs) + " decoders");
+    int flushes = player.codec.flushes;
+    long shownUs = player.shownUs;
+    player.settle(true);
+    check(name + ": the last cycle is not followed by another", player.codec.flushes == flushes
+      && player.shownUs >= shownUs, "shown " + player.shownUs + " after " + shownUs);
+  }
+
+  /** Seeks a looping item: in a cycle, between two, back, to the same time of another cycle. */
+  private static void loopSeeks(double speed) throws Exception {
+    String name = "loop seeks, speed " + speed;
+    Player player = new Player(loopingItem(), speed, 0);
+    player.settle(false);
+    for (long targetUs : new long[] {7_300_000, 7_800_000, 7_350_000, 1_800_000, 4_800_000, 0}) {
+      int flushes = player.codec.flushes;
+      int rendered = player.codec.rendered.size();
+      player.seek(targetUs);
+      player.settle(false);
+      check(name + ": settles on the frame of " + targetUs,
+        player.shownUs == loopFrameAt(targetUs),
+        "shown " + player.shownUs + ", expected " + loopFrameAt(targetUs));
+      List<Long> shown = player.codec.rendered.subList(rendered, player.codec.rendered.size());
+      check(name + ": no frame after the one of " + targetUs,
+        shown.stream().allMatch(frameUs -> frameUs <= loopFrameAt(targetUs)), "shown " + shown);
+      // Between two cycles, the next one is prepared too, while the last frame is held.
+      boolean betweenCycles =
+        (targetUs - LOOP_ITEM_START_US) % LOOP_PERIOD_US > LOOP_DURATION_US;
+      check(name + ": positioned in the cycle of " + targetUs,
+        player.codec.flushes - flushes == (betweenCycles ? 2 : 1),
+        (player.codec.flushes - flushes) + " flushes");
+      checkLoop(name + ": in step after " + targetUs, player, 240, 0);
+    }
+  }
+
+  /** The clock back at the start without a seek, as when the composition itself loops. */
+  private static void loopInALoopingComposition(double speed) throws Exception {
+    String name = "loop in a looping composition, speed " + speed;
+    Player player = new Player(loopingItem(), speed, 0);
+    for (long lengthUs : new long[] {5_200_000, 5_800_000, 6_500_000}) {
+      while (player.positionUs < lengthUs) {
+        player.refresh(true);
+      }
+      player.positionUs = 0;
+      checkLoop(name + ": in step after a wrap at " + lengthUs, player, 240, 30);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     for (double speed : DECODING_SPEEDS) {
       scrub(speed, 2_000_000, 50_000, 60, 4);
@@ -292,6 +408,11 @@ public class VideoCompositionItemDecoderTest {
       seekAgain(speed);
       sameSeekTwice(speed);
       openInTheMiddle(speed);
+      if (speed >= 1) {
+        loop(speed);
+        loopSeeks(speed);
+        loopInALoopingComposition(speed);
+      }
     }
     check("the decoders used as MediaCodec allows", MediaCodec.errors.isEmpty(),
       MediaCodec.errors.size() + ", e.g. " + MediaCodec.errors);

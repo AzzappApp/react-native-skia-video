@@ -139,6 +139,20 @@ VideoComposition::fromJSIObject(jsi::Runtime& runtime,
                             prop.asNumber());
       }
     }
+    if (jsItem.hasProperty(runtime, "loopPeriod")) {
+      auto prop = jsItem.getProperty(runtime, "loopPeriod");
+      if (prop.isNumber()) {
+        item->setFieldValue(itemCls->getField<jdouble>("loopPeriod"),
+                            prop.asNumber());
+      }
+    }
+    if (jsItem.hasProperty(runtime, "loopDuration")) {
+      auto prop = jsItem.getProperty(runtime, "loopDuration");
+      if (prop.isNumber()) {
+        item->setFieldValue(itemCls->getField<jdouble>("loopDuration"),
+                            prop.asNumber());
+      }
+    }
     item->setFieldValue(itemCls->getField<jboolean>("isVideo"),
                         (jboolean)isVideo);
     item->setFieldValue(itemCls->getField<jboolean>("audioEnabled"),
