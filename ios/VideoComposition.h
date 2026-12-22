@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <jsi/jsi.h>
 
 namespace RNSkiaVideo {
@@ -30,6 +32,23 @@ public:
   double loopDuration = 0;
   bool loops() const {
     return loopPeriod > 0 && loopDuration > 0;
+  }
+
+  // How long before the start of a cycle a time is in it already, in seconds:
+  // the times of a cycle's start computed one way (k * loopPeriod) and another
+  // (a frame index over a frame rate) are not equal.
+  static constexpr double cycleTolerance = 0.001;
+
+  // The cycle of a looping item that contains a time of the composition
+  // (seconds), the first one before the item starts.
+  int64_t cycleAt(double compositionTime) const {
+    double elapsed = std::max(compositionTime - compositionStartTime, 0.0);
+    return (int64_t)std::floor((elapsed + cycleTolerance) / loopPeriod);
+  }
+
+  // The time of the composition a cycle of a looping item starts at.
+  double cycleStartTime(int64_t cycle) const {
+    return compositionStartTime + cycle * loopPeriod;
   }
 
   // How long before it starts and after it ends an item is live, in seconds
