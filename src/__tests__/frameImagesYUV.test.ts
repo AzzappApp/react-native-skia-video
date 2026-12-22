@@ -3,8 +3,8 @@ import {
   makeVideoFrame,
   makeVideoFrames,
   releaseFrameImages,
-  uprightCrop,
 } from '../frameImages';
+import { uprightCrop } from '../frameImages/convertFrame';
 import type { DecodedFrame } from '../types';
 
 jest.mock('react-native', () => ({ Platform: { OS: 'android' } }));

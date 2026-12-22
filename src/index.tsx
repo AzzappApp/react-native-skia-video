@@ -1,7 +1,11 @@
 import RNSkiaVideoModule from './RNSkiaVideoModule';
 import * as __RNSkiaVideoBenchmark from './benchmarkStats';
 import { Platform } from 'react-native';
-import type { VideoCodec } from './types';
+import type {
+  VideoCodec,
+  VideoComposition,
+  VideoCompositionFramesExtractorSync,
+} from './types';
 
 export { RNSkiaVideoModule as __RNSkiaVideoPrivateAPI, __RNSkiaVideoBenchmark };
 
@@ -9,6 +13,23 @@ export * from './types';
 export * from './videoPlayer';
 export * from './videoCompositionPlayer';
 export * from './exportVideoComposition';
+
+/**
+ * Creates an extractor decoding the frames of a composition at the times it is
+ * asked for, as an export does: for a frame loop of your own. Turn its frames
+ * into images with the functions of
+ * `@azzapp/react-native-skia-video/frameImages`.
+ *
+ * Can be called from a worklet. Dispose of the extractor when done with it.
+ */
+export const createVideoCompositionFramesExtractorSync = (
+  composition: VideoComposition
+): VideoCompositionFramesExtractorSync => {
+  'worklet';
+  return RNSkiaVideoModule.createVideoCompositionFramesExtractorSync(
+    composition
+  );
+};
 
 export const getValidEncoderConfigurations: typeof RNSkiaVideoModule.getValidEncoderConfigurations =
   (...args) => {
