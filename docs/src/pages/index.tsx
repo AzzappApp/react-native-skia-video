@@ -25,7 +25,7 @@ return (
 const FEATURES: { title: string; body: string }[] = [
   {
     title: '🎞 GPU-fast decoding',
-    body: 'Video frames are decoded straight into GPU textures and wrapped as SkImages — no CPU round trip, no per-frame copies.',
+    body: 'Video frames go from the hardware decoder to Skia images on the GPU: converted in one pass, without a round trip through the CPU.',
   },
   {
     title: '🖌 Draw with Skia',
@@ -104,9 +104,9 @@ export default function Home(): ReactNode {
             <div className={styles.demoText}>
               <Heading as="h2">Learn by example</Heading>
               <p>
-                Three complete tutorial apps are built on this library:
-                <strong> Island Studio</strong> (a tiny video editor — montage,
-                shader transitions, draggable overlays, soundtracks),
+                Seven complete tutorial apps are built on this library, among
+                them <strong>Island Studio</strong> (a tiny video editor —
+                montage, shader transitions, draggable overlays, soundtracks),
                 <strong> Caption Studio</strong> (word-timed auto-captions) and
                 <strong> Wave Studio</strong> (an audio-reactive music
                 visualizer with no video items at all).

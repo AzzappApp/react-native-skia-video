@@ -35,8 +35,8 @@ yarn example ios    # or: yarn example android
 ```
 
 On iOS, run `pod install` in `example/ios` after a change of the native
-dependencies. On Android, the app is built with NDK 27, the one React Native
-WebGPU needs (see
+dependencies. On Android, the app is built with NDK 27, the React Native
+template's (see
 [Android NDK](https://azzappapp.github.io/react-native-skia-video/docs/getting-started#android-ndk)).
 
 To edit the library's native code: open `example/ios/ReactNativeSkiaVideoExample.xcworkspace`
@@ -89,6 +89,6 @@ Set a label (e.g. `pr63-iphone15`), a number of runs per scenario, run, then
 **Share JSON** to keep the report. Measure in a Release build:
 
 ```bash
-yarn ios --mode Release
-yarn android --mode release
+yarn example ios --mode Release
+yarn example android --mode release
 ```

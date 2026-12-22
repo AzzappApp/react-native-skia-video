@@ -28,15 +28,21 @@ Returns the decoding limits for a mime type (most of the time you'll check
 | Field | Description |
 | --- | --- |
 | `maxInstances` | How many decoders can run at once — caps how many video items can be live at the same time in a composition (an item's decoder is open from two seconds before it starts to its end). |
-| `maxWidth` / `maxHeight` | Maximum decodable frame size — cap your items' `maxLongSide` (or `resolution`) accordingly. |
+| `maxWidth` / `maxHeight` | Maximum decodable frame size, to compare with the size of the file. An item's `maxLongSide` (or `resolution`) doesn't help with a bigger file: on Android, frames are decoded at the file's size, then scaled down. |
 
 ## getValidEncoderConfigurations
 
 ```ts
-import { getValidEncoderConfigurations } from '@azzapp/react-native-skia-video';
+import {
+  exportVideoComposition,
+  getValidEncoderConfigurations,
+} from '@azzapp/react-native-skia-video';
 
 const configs = getValidEncoderConfigurations(1080, 1920, 60, 10_000_000);
 const best = configs?.[0];
+if (!best) {
+  throw new Error('No encoder of this device supports the export');
+}
 
 await exportVideoComposition({
   // …
@@ -54,10 +60,12 @@ An optional fifth argument is the codec the encoders have to produce
 
 Given your target export settings, returns the closest configurations the
 device's encoders actually support — lowering resolution, frame rate or bit
-rate if needed while keeping the aspect ratio. Each entry contains:
+rate if needed while keeping the aspect ratio. The best one comes first: hardware
+encoders before software ones, then the fewest changes to your settings. Each
+entry contains:
 
 | Field | Description |
 | --- | --- |
 | `encoderName` | Pass it to `exportVideoComposition` to pin this encoder. |
-| `hardwareAccelerated` | Prefer entries where this is `true`. |
+| `hardwareAccelerated` | Whether the encoder is a hardware one. |
 | `width` / `height` / `frameRate` / `bitRate` | The adjusted, supported values. |

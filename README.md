@@ -23,7 +23,8 @@ against the same Dawn release as React Native Skia), [Reanimated](https://docs.s
 and [Worklets](https://docs.swmansion.com/react-native-worklets/). It requires iOS 16 or above and Android
 9 (API level 28) or above. On Android, React Native Skia requires Vulkan 1.1 (see
 [Vulkan on Android](https://azzappapp.github.io/react-native-skia-video/docs/getting-started#vulkan-on-android)),
-and the app must be built with NDK 27, the React Native template's (see
+and the app must be built with NDK 27, the React Native template's, or with NDK 28 and React
+Native WebGPU 0.29.0 or above (see
 [Android NDK](https://azzappapp.github.io/react-native-skia-video/docs/getting-started#android-ndk)).
 
 Video frames are handed to Skia as images: the library copies each decoded frame on the GPU into
@@ -44,7 +45,7 @@ import { useVideoPlayer } from '@azzapp/react-native-skia-video';
 
 const MyVideoPlayer = ({ uri, width, height }) =>{
 
-  const { currentFrame } = useVideoPlayer({ uri })
+  const { currentFrame } = useVideoPlayer({ uri, autoPlay: true })
 
   const videoImage = useDerivedValue(() => currentFrame.value?.image ?? null);
 
@@ -63,11 +64,15 @@ This library offers a mechanism for previewing and exporting videos created by c
 
 To preview a composition, use the `useVideoCompositionPlayer` hook:
 
-```js
+```tsx
 import { Canvas, Image, Skia } from 'react-native-skia';
-import { useVideoCompositionPlayer } from '@azzapp/react-native-skia-video'
+import {
+  useVideoCompositionPlayer,
+  type FrameDrawer,
+  type VideoComposition,
+} from '@azzapp/react-native-skia-video'
 
-const videoComposition = {
+const videoComposition: VideoComposition = {
   duration: 10,
   items: [{
     id: 'video1',
@@ -146,6 +151,15 @@ exportVideoComposition({
 })
 ```
 
+To repeat a passage of a clip, set `loopPeriod` and `loopDuration` on its item: it
+keeps a single decoder, see
+[Looping an item](https://azzappapp.github.io/react-native-skia-video/docs/video-composition#looping-an-item).
+
+To decode and draw the frames of a composition in a loop of your own (a still, the
+analysis of a video), use `createVideoCompositionFramesExtractorSync` with the
+functions of `@azzapp/react-native-skia-video/frameImages`, see
+[Frame images](https://azzappapp.github.io/react-native-skia-video/docs/api#frame-images).
+
 #### Audio
 
 Video items are silent by default. To play the audio track of a video item
@@ -206,7 +220,7 @@ This function will returns the decoding capabilities of this device for the give
 #### getValidEncoderConfigurations(width: number, height: number, frameRate: number, bitRate: number, codec?: 'h264' | 'hevc')
 
 This function will returns a list of valid configuration in regards of your device encoding capabilities with the corresponding encoder, for the given codec (H.264 by default). An encoder named by this function has to be used with the same `codec` export option.
-If the provided parameters are not supported the returned configurations will be overridden with valid parameters (by decreasing, resolution, framerate or bitrate) while keeping the same aspect ratio.
+If the provided parameters are not supported the returned configurations will be overridden with valid parameters (by decreasing, resolution, framerate or bitrate) while keeping the same aspect ratio. The best configuration comes first.
 
 
 ## Migrating to 1.0
