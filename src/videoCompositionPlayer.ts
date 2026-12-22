@@ -393,6 +393,8 @@ export const useVideoCompositionPlayer = <T = undefined>({
     ) {
       return;
     }
+    // Before the drawing, which may itself ask for another; a drawing that
+    // fails asks for one too, or a paused player would never try it again.
     pendingRedraw.value = false;
     drawnTime.value = currentTime;
     drawnImages.value = Object.fromEntries(
@@ -402,6 +404,7 @@ export const useVideoCompositionPlayer = <T = undefined>({
     try {
       context = beforeDrawFrame?.() as T;
     } catch (error) {
+      pendingRedraw.value = true;
       reportFrameError('beforeDrawFrame failed', error);
       return;
     }
@@ -421,6 +424,7 @@ export const useVideoCompositionPlayer = <T = undefined>({
           height: targetHeight,
         });
       } catch (error) {
+        pendingRedraw.value = true;
         reportFrameError('failed to draw the composition frame', error);
         return;
       } finally {
@@ -439,6 +443,7 @@ export const useVideoCompositionPlayer = <T = undefined>({
           currentFrame.modify(undefined, true);
         }
       } catch (error) {
+        pendingRedraw.value = true;
         console.warn('Failed to flush the composition frame', error);
       }
     } finally {

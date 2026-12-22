@@ -308,6 +308,21 @@ describe('useVideoCompositionPlayer', () => {
       );
     });
 
+    it('tries a failed draw of a paused composition again', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      drawFrame.mockImplementationOnce(() => {
+        throw new Error('not ready');
+      });
+      await render(<Player drawFrame={drawFrame} drawMode="onDemand" />);
+
+      runFrame();
+      runFrame();
+      runFrame();
+
+      // the one that failed, then the one that drew the frame
+      expect(drawFrame).toHaveBeenCalledTimes(2);
+    });
+
     it('draws every frame while playing', async () => {
       await render(<Player drawFrame={drawFrame} drawMode="onDemand" />);
       extractor.isPlaying = true;
