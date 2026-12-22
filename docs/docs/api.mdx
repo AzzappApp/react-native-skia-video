@@ -22,6 +22,7 @@ All exports of `@azzapp/react-native-skia-video`. Guides:
 | `useVideoPlayer(options)` | Plays a single video; returns `{ currentFrame, player }`. |
 | `useVideoCompositionPlayer(options)` | Plays a composition through a `drawFrame` worklet, every vsync or on demand (`drawMode`); returns `{ currentFrame, player, redraw }`. |
 | `exportVideoComposition(options)` | Renders a composition to an H.264 or HEVC file (AAC audio when present); returns a `Promise<void>`. |
+| `createVideoCompositionFramesExtractorSync(composition)` | Decodes the frames of a composition at the times you ask for, for a [frame loop of your own](#frame-images); returns an extractor (`start()`, `decodeCompositionFrames(time)`, `dispose()`). |
 | `isExportCodecSupported(codec)` | Whether this device has an encoder for `'h264'` or `'hevc'`. |
 | `getDecodingCapabilitiesFor(mimetype)` | Android: decoder limits for a mime type. |
 | `getValidEncoderConfigurations(width, height, frameRate, bitRate, codec?)` | Android: closest supported encoder configurations, for a codec (H.264 by default). |
@@ -98,6 +99,66 @@ library.
 | `buffer` | `bigint \| undefined` | `CVPixelBufferRef` (iOS) or `AHardwareBuffer*` (Android) pointer. |
 | `width` / `height` / `rotation` | `number` | As those of the `VideoFrame` it becomes. |
 | `yuv` | `{ x, y, width, height, rotation }?` | Android: the region of `buffer` holding the frame and the rotation its conversion applies. |
+
+## Frame images
+
+`useVideoPlayer`, `useVideoCompositionPlayer` and `exportVideoComposition` turn
+decoded frames into images for you. For a frame loop of your own (an export
+that can be paused, a still of a composition, the analysis of a video), decode
+the frames with `createVideoCompositionFramesExtractorSync`, and turn them into
+images with the functions of a separate entry of the package,
+`@azzapp/react-native-skia-video/frameImages`:
+
+```ts
+import {
+  createVideoCompositionFramesExtractorSync,
+  type VideoComposition,
+  type VideoFrame,
+} from '@azzapp/react-native-skia-video';
+import {
+  createFrameImagesKey,
+  getFrameImageContext,
+  makeVideoFrames,
+  releaseFrameImages,
+} from '@azzapp/react-native-skia-video/frameImages';
+
+// On the JS thread
+const context = getFrameImageContext();
+const key = createFrameImagesKey();
+
+// On the runtime that draws the frames
+const forEachFrame = (
+  composition: VideoComposition,
+  times: number[], // seconds, in increasing order
+  onFrame: (time: number, frames: Record<string, VideoFrame>) => void
+) => {
+  'worklet';
+  const extractor = createVideoCompositionFramesExtractorSync(composition);
+  try {
+    extractor.start();
+    for (const time of times) {
+      const decoded = extractor.decodeCompositionFrames(time);
+      onFrame(time, makeVideoFrames(context, key, decoded));
+    }
+  } finally {
+    extractor.dispose();
+    releaseFrameImages(key);
+  }
+};
+```
+
+| Export of `/frameImages` | Description |
+| --- | --- |
+| `getFrameImageContext()` | JS thread. What the worklets below need: Skia's GPU device and React Native WebGPU. Throws when the device's GPU can't draw video frames. Ask for it again for each loop: Skia may have replaced a lost device. |
+| `createFrameImagesKey()` | JS thread. A key for the frames of one loop: two loops must not share one. |
+| `makeVideoFrame(context, key, frame)` | Worklet. Turns a `DecodedFrame` into a [`VideoFrame`](#videoframe), valid until the next frame made with the same key. |
+| `makeVideoFrames(context, key, frames, onError?)` | Worklet. The same for the frames of a composition, by item id. With `onError(itemId, error)`, an item whose frame can't be made is left out instead of failing the others. |
+| `releaseFrameImages(key)` | Worklet. Releases the textures and images of a key, once done with its frames. |
+
+Call the worklets on one runtime: the textures and images live there. For a
+long loop, decode a few frames per job (`runOnRuntime`) rather than all of them
+in one: on iOS, the native objects a frame leaves behind are only freed at the
+end of the job.
 
 ## VideoPlayer
 

@@ -9,6 +9,11 @@ import { takeEndedBuffers } from './importedBuffers';
 /**
  * Turns the frames the native decoders hand out into Skia images.
  *
+ * This module is a public entry of the package
+ * (`@azzapp/react-native-skia-video/frameImages`), for the apps that run a
+ * frame loop of their own: what it exports is documented in the API reference
+ * (docs/docs/api.mdx).
+ *
  * A decoded frame (DecodedFrame) is a buffer of its decoder, in YUV: an NV12
  * `CVPixelBuffer` on iOS, an `AHardwareBuffer` in the decoder's own layout on
  * Android. Skia can't draw it as is. Each frame is converted on the GPU, on
@@ -37,7 +42,6 @@ export {
   getFrameImageContext,
   type FrameImageContext,
 } from './context';
-export { uprightCrop } from './convertFrame';
 
 /**
  * Turns a decoded frame into a `VideoFrame` whose image Skia can draw.

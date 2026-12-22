@@ -10,6 +10,11 @@
       "types": "./lib/typescript/src/index.d.ts",
       "default": "./lib/module/index.js"
     },
+    "./frameImages": {
+      "azzapp-react-native-skia-video-source": "./src/frameImages/index.ts",
+      "types": "./lib/typescript/src/frameImages/index.d.ts",
+      "default": "./lib/module/frameImages/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
