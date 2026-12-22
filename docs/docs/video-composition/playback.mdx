@@ -74,8 +74,8 @@ A preview that is paused most of the time (an editor, a list of
 compositions) can ask for `drawMode: 'onDemand'`. The player then draws:
 
 - every vsync while playing;
-- when the decoders deliver a new frame, such as the frame of a `seekTo()`
-  while paused;
+- when a `seekTo()` moves it while paused, whether or not a video plays there;
+- when the decoders deliver a new frame, such as the frame of that seek;
 - when what is drawn changes: a new `composition`, `drawFrame`, `width` or
   `height`;
 - when you call `redraw()`.

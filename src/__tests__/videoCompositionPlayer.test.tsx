@@ -168,6 +168,7 @@ describe('useVideoCompositionPlayer', () => {
   beforeEach(() => {
     drawFrame = jest.fn();
     extractor.isPlaying = false;
+    extractor.currentTime = 0;
     extractor.frames = { video: 'frame 1' };
     mockSurfaces.length = 0;
     mockCreateExtractor.mockClear();
@@ -288,6 +289,37 @@ describe('useVideoCompositionPlayer', () => {
       extractor.frames = { video: 'frame 2' };
       runFrame();
       runFrame();
+      expect(drawFrame).toHaveBeenCalledTimes(2);
+    });
+
+    it('draws a paused composition again once seeked, without a new frame', async () => {
+      // Nothing to decode there: only audio items, or a gap between two videos.
+      extractor.frames = {};
+      await render(<Player drawFrame={drawFrame} drawMode="onDemand" />);
+      runFrame();
+
+      extractor.currentTime = 2;
+      runFrame();
+      runFrame();
+
+      expect(drawFrame).toHaveBeenCalledTimes(2);
+      expect(drawFrame).toHaveBeenLastCalledWith(
+        expect.objectContaining({ currentTime: 2 })
+      );
+    });
+
+    it('tries a failed draw of a paused composition again', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => {});
+      drawFrame.mockImplementationOnce(() => {
+        throw new Error('not ready');
+      });
+      await render(<Player drawFrame={drawFrame} drawMode="onDemand" />);
+
+      runFrame();
+      runFrame();
+      runFrame();
+
+      // the one that failed, then the one that drew the frame
       expect(drawFrame).toHaveBeenCalledTimes(2);
     });
 

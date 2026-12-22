@@ -81,9 +81,10 @@ type UseVideoCompositionPlayerOptions<T = undefined> = {
    * When frames are drawn:
    * - `'continuous'` (default): at every vsync.
    * - `'onDemand'`: while playing, and otherwise only when there is something
-   *   new to draw: a frame the decoders delivered (after a seek), a new
-   *   `drawFrame` or size, or a `redraw()` call. A paused player then costs no
-   *   GPU work, which matters for previews that are mostly paused.
+   *   new to draw: another time (after a seek), a frame the decoders
+   *   delivered, a new `drawFrame` or size, or a `redraw()` call. A paused
+   *   player then costs no GPU work, which matters for previews that are
+   *   mostly paused.
    */
   drawMode?: 'continuous' | 'onDemand';
 };
@@ -226,9 +227,10 @@ export const useVideoCompositionPlayer = <T = undefined>({
   // drawing into the surface then writes into freed GPU buffers. The render
   // that `useGPU` brings comes frames later.
   const surfaceDevice = useSharedValue('');
-  // 'onDemand': whether a draw was asked for, and the images of the frames
-  // last drawn, by item.
+  // 'onDemand': whether a draw was asked for, the time last drawn, and the
+  // images of the frames last drawn, by item.
   const pendingRedraw = useSharedValue(true);
+  const drawnTime = useSharedValue(-1);
   const drawnImages = useSharedValue<Record<string, SkImage>>({});
   const redraw = useCallback(() => {
     'worklet';
@@ -376,18 +378,25 @@ export const useVideoCompositionPlayer = <T = undefined>({
     } catch (error) {
       reportFrameError('failed to turn the decoded frames into images', error);
     }
+    const currentTime = framesExtractor.currentTime;
     // The frames are made all the same: until a new frame comes, the decoders
-    // hand back the last one, which is released here.
+    // hand back the last one, which is released here. The time is compared
+    // too: a seek brings no frame where no video plays, and drawFrame draws
+    // from the time as well.
     if (
       drawMode === 'onDemand' &&
       !newSurface &&
       !framesExtractor.isPlaying &&
       !pendingRedraw.value &&
+      currentTime === drawnTime.value &&
       !framesChanged(frames, drawnImages.value)
     ) {
       return;
     }
+    // Before the drawing, which may itself ask for another; a drawing that
+    // fails asks for one too, or a paused player would never try it again.
     pendingRedraw.value = false;
+    drawnTime.value = currentTime;
     drawnImages.value = Object.fromEntries(
       Object.keys(frames).map((id) => [id, frames[id]!.image])
     );
@@ -395,6 +404,7 @@ export const useVideoCompositionPlayer = <T = undefined>({
     try {
       context = beforeDrawFrame?.() as T;
     } catch (error) {
+      pendingRedraw.value = true;
       reportFrameError('beforeDrawFrame failed', error);
       return;
     }
@@ -407,13 +417,14 @@ export const useVideoCompositionPlayer = <T = undefined>({
           canvas,
           context,
           videoComposition: composition!,
-          currentTime: framesExtractor.currentTime,
+          currentTime,
           frames,
           // the size of the surface, not a fractional product
           width: targetWidth,
           height: targetHeight,
         });
       } catch (error) {
+        pendingRedraw.value = true;
         reportFrameError('failed to draw the composition frame', error);
         return;
       } finally {
@@ -432,6 +443,7 @@ export const useVideoCompositionPlayer = <T = undefined>({
           currentFrame.modify(undefined, true);
         }
       } catch (error) {
+        pendingRedraw.value = true;
         console.warn('Failed to flush the composition frame', error);
       }
     } finally {
@@ -452,6 +464,7 @@ export const useVideoCompositionPlayer = <T = undefined>({
     drawFrame,
     drawMode,
     drawnImages,
+    drawnTime,
     frameImageContext,
     framesExtractor,
     framesKey,
