@@ -75,7 +75,7 @@ type FrameDrawer<T = undefined> = (args: {
   videoComposition: VideoComposition;
   currentTime: number; // seconds
   frames: Record<string, VideoFrame>; // active video items only
-  width: number;
+  width: number; // pixels, in a preview too
   height: number;
 }) => void;
 ```
@@ -93,13 +93,15 @@ type FrameDrawer<T = undefined> = (args: {
 
 Low level: what `decodeNextFrame()` and `decodeCompositionFrames()` return, a
 frame in a native buffer of its decoder, turned into a `VideoFrame` by the
-library.
+library, or by you with the functions of [Frame images](#frame-images).
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `buffer` | `bigint \| undefined` | `CVPixelBufferRef` (iOS) or `AHardwareBuffer*` (Android) pointer. |
 | `width` / `height` / `rotation` | `number` | As those of the `VideoFrame` it becomes. |
 | `yuv` | `{ x, y, width, height, rotation }?` | Android: the region of `buffer` holding the frame and the rotation its conversion applies. |
+| `release` | `(() => void)?` | Drops the frame's reference on `buffer` (iOS: hands it back to the decoder). The conversion into a `VideoFrame` does it: call it yourself only for a frame you don't convert. |
+| `id` / `generation` / `decoderReleased` | | Android: what the library tells the frames and the buffers of a decoder apart with. |
 
 ## Frame images
 
@@ -139,6 +141,7 @@ const forEachFrame = (
     extractor.start();
     for (const time of times) {
       const decoded = extractor.decodeCompositionFrames(time);
+      // Draws the frames, and flushes the surface they are drawn into
       onFrame(time, makeVideoFrames(context, key, decoded));
     }
   } finally {
@@ -156,10 +159,21 @@ const forEachFrame = (
 | `makeVideoFrames(context, key, frames, onError?)` | Worklet. The same for the frames of a composition, by item id. With `onError(itemId, error)`, an item whose frame can't be made is left out instead of failing the others. |
 | `releaseFrameImages(key)` | Worklet. Releases the textures and images of a key, once done with its frames. |
 
-Call the worklets on one runtime: the textures and images live there. For a
-long loop, decode a few frames per job (`runOnRuntime`) rather than all of them
-in one: on iOS, the native objects a frame leaves behind are only freed at the
-end of the job.
+Call the worklets on one runtime: the textures and images live there.
+
+Call `flush()` on the surface you draw the frames into before making the next
+ones. The next frame of an item goes into the same texture, at once, while Skia
+only submits what you draw when it flushes: a drawing flushed too late shows the
+next frame.
+
+For a long loop, decode a few frames per job (`runOnRuntime`) rather than all of
+them in one: on iOS, the native objects a frame leaves behind are only freed at
+the end of the job, which takes Worklets 0.10.4 or above (0.11.4 for the 0.11
+versions): older ones never free them.
+
+These functions give you images, not a file: the encoder of
+`exportVideoComposition` is not part of the public API, so an export of your own
+needs its own encoder.
 
 ## VideoPlayer
 

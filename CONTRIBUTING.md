@@ -11,13 +11,15 @@ This project is a monorepo managed using [Yarn workspaces](https://yarnpkg.com/f
 - The library package in the root directory.
 - An example app in the `example/` directory.
 
+The [documentation site](https://azzappapp.github.io/react-native-skia-video/) is in the `docs/` directory, a project of its own outside of the workspaces: see [its README](./docs/README.md).
+
 To get started with the project, run `yarn` in the root directory to install the required dependencies for each package:
 
 ```sh
 yarn
 ```
 
-> Since the project relies on Yarn workspaces, you cannot use [`npm`](https://github.com/npm/cli) for development.
+> Since the project relies on Yarn workspaces, you cannot use [`npm`](https://github.com/npm/cli) for development (except in `docs/`).
 
 The [example app](/example/) demonstrates usage of the library. You need to run it to test any changes you make.
 
@@ -47,10 +49,12 @@ To run the example app on iOS:
 yarn example ios
 ```
 
-The example app has four screens:
+The example app has six screens, described in [its README](./example/README.md). To check a change:
 
 - **Clip export** exports a video of your library alone, at the frame rate you choose, and plays it next to the original, slowed down if needed: the quickest way to check an export frame by frame (a camera clip exported at its own rate should repeat or skip no frame).
 - **Video player** and **Video composition** stream videos from [Pexels](https://www.pexels.com/api/): set a (free) API key in `example/src/helpers/pexelsClient.ts` to use them.
+- **Aspect ratio** switches a composition player between landscape, square and portrait while it plays.
+- **Scrubbing test** seeks a composition as a timeline scrubber does, and checks the frames shown.
 - **Benchmark** measures decoding, preview and export on clips it generates.
 
 To remove all the build folders:
@@ -104,7 +108,7 @@ Our pre-commit hooks verify that your commit message matches this format when co
 
 We use [TypeScript](https://www.typescriptlang.org/) for type checking, [ESLint](https://eslint.org/) with [Prettier](https://prettier.io/) for linting and formatting the code, and [Jest](https://jestjs.io/) for testing.
 
-Our pre-commit hooks verify that the linter and tests pass when committing.
+Our pre-commit hooks verify that the linter and the type check pass when committing. The tests run on the CI.
 
 ### Publishing to npm
 
@@ -138,5 +142,4 @@ When you're sending a pull request:
 - Prefer small pull requests focused on one change.
 - Verify that linters and tests are passing.
 - Review the documentation to make sure it looks good.
-- Follow the pull request template when opening a pull request.
 - For pull requests that change the API or implementation, discuss with maintainers first by opening an issue.

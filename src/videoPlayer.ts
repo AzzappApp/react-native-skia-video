@@ -24,7 +24,8 @@ import {
 
 type UseVideoPlayerOptions = {
   /**
-   * The URI of the video to play.
+   * The URL of the video to play: a remote one, or `file://...` for a local
+   * file.
    * if null, the video player won't be created.
    */
   uri: string | null;

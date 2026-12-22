@@ -43,9 +43,10 @@ The library relies on the following peer dependencies:
 | `react-native-worklets` | `>= 0.10.0` |
 
 React Native Skia and React Native WebGPU must link the same Dawn release
-(the Android build fails with a `Dawn version mismatch` error otherwise). Each
-package names the release of its binaries in its `binaries.json`: check that the
-two have the same `version`, and upgrade the packages together (see the
+(`pod install` and the Android build fail with a `Dawn version mismatch` error
+otherwise). Each package names the release of its binaries in its
+`binaries.json`: check that the two have the same `version`, and upgrade the
+packages together (see the
 [compatibility table](https://wcandillon.github.io/react-native-webgpu/docs/integrations/react-native-skia#compatibility)).
 
 It ships native code for **iOS** (AVFoundation, iOS 16 or above) and
@@ -60,9 +61,10 @@ modules.
 ### Android NDK
 
 React Native WebGPU is built with your app's NDK (`ndkVersion` in
-`android/build.gradle`), which must be NDK 27, the React Native template's:
-NDK 28 no longer defines the `STANDARD_*` / `TRANSFER_*` / `RANGE_*` constants
-of `<android/data_space.h>` it uses, and the build fails.
+`android/build.gradle`). Use NDK 27, the React Native template's. NDK 28 renames
+the `STANDARD_*` / `TRANSFER_*` / `RANGE_*` constants of
+`<android/data_space.h>`: the build fails with it before React Native WebGPU
+0.29.0, the first release to handle both names.
 
 ### Vulkan on Android
 

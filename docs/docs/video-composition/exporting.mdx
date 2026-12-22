@@ -103,6 +103,9 @@ controller.abort();
   devices; feed your target settings through
   [`getValidEncoderConfigurations`](/docs/android-capabilities) and use the
   first result.
-- **Cap decode resolutions.** Item `maxLongSide` / `resolution` also apply
-  during export; decoding 4K sources to render 1080p output wastes decoder
-  sessions (some devices only have a few).
+- **Cap the frames of sources bigger than the output.** Item `maxLongSide` /
+  `resolution` also apply during export: a 4K source drawn into a 1080p output
+  doesn't need a 33 MB texture. Cap it to the size it is drawn at in the export,
+  not in the preview. On Android the cap applies after decoding: whether the
+  device can decode a file at all is up to its own size, see
+  [`getDecodingCapabilitiesFor`](/docs/android-capabilities#getdecodingcapabilitiesfor).

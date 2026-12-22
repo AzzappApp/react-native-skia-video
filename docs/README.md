@@ -1,43 +1,34 @@
-# Website
+# Documentation site
 
-This website is built using [Docusaurus](https://docusaurus.io/), a modern static website generator.
+The source of
+[azzappapp.github.io/react-native-skia-video](https://azzappapp.github.io/react-native-skia-video/),
+built with [Docusaurus](https://docusaurus.io/). The pages are in `docs/`, the
+home page in `src/pages/index.tsx`.
 
-## Installation
+It is a project of its own, outside of the Yarn workspaces of the repository:
+use npm, from this directory, with Node 20 or above.
 
-```bash
-npm install
-```
-
-**Note**: feel free to use the package manager of your choice.
-
-## Local Development
+## Local development
 
 ```bash
-npm run start
+npm ci
+npm start
 ```
 
-This command starts a local development server and opens up a browser window. Most changes are reflected live without having to restart the server.
+This starts a development server and opens the site. Most changes show up
+without a restart.
 
 ## Build
 
 ```bash
 npm run build
+npm run serve
 ```
 
-This command generates static content into the `build` directory and can be served using any static contents hosting service.
+The build fails on a broken link between pages: run it before you open a pull
+request, since the CI only builds the site once the change is on `main`.
 
 ## Deployment
 
-Using SSH:
-
-```bash
-USE_SSH=true npm run deploy
-```
-
-Not using SSH:
-
-```bash
-GIT_USER=<Your GitHub username> npm run deploy
-```
-
-If you are using GitHub Pages for hosting, this command is a convenient way to build the website and push to the `gh-pages` branch.
+The [Deploy Docs](../.github/workflows/docs.yml) workflow builds and publishes
+the site on GitHub Pages when a change under `docs/` reaches `main`.

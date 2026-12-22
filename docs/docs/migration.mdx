@@ -21,7 +21,8 @@ the package is now `react-native-skia` (instead of `@shopify/react-native-skia`)
 
 :::caution Minimum versions
 This library now requires **iOS 16** and **Android 9 (API level 28)**, React
-Native Skia 3.15.0 and React Native WebGPU 0.24.0 or above.
+Native 0.81.0, React Native Skia 3.15.0, React Native WebGPU 0.24.0, Reanimated
+4.2.1 and Worklets 0.10.0 or above.
 :::
 
 ```sh
@@ -37,7 +38,8 @@ React Native Skia and React Native WebGPU must be built against the same Dawn
 release: the native build fails with a `Dawn version mismatch` error otherwise.
 Upgrade them together (see the [compatibility table](https://wcandillon.github.io/react-native-webgpu/docs/integrations/react-native-skia#compatibility)).
 
-On Android, the app must be built with NDK 27, the React Native template's: see
+On Android, build the app with NDK 27, the React Native template's: NDK 28 needs
+React Native WebGPU 0.29.0 or above, see
 [Android NDK](/docs/getting-started#android-ndk).
 
 ## 2. Draw `frame.image`
@@ -96,8 +98,10 @@ Only if you call the native objects directly (the hooks and
 
 - `VideoPlayer.decodeNextFrame()` and `decodeCompositionFrames()` return
   `DecodedFrame`s, the native buffers of the decoders (a `CVPixelBufferRef` on
-  iOS, an `AHardwareBuffer*` on Android), rather than `VideoFrame`s: the library
-  turns them into Skia images.
+  iOS, an `AHardwareBuffer*` on Android), rather than `VideoFrame`s: turn them
+  into Skia images with the functions of
+  `@azzapp/react-native-skia-video/frameImages`, see
+  [Frame images](/docs/api#frame-images).
 - `VideoEncoder.encodeFrame(texture, time)` is replaced by `beginFrame(time)`,
   which on iOS hands out the native buffer to render the frame into (on Android
   the frame is presented to the encoder's `nativeWindow`), and `endFrame(time)`,
@@ -120,6 +124,16 @@ install or configure.
   during playback and in the export.
 - `codec: 'hevc'` on `exportVideoComposition`: HEVC (H.265) exports, after
   checking `isExportCodecSupported('hevc')`.
+- `drawMode: 'onDemand'` and `redraw()` on `useVideoCompositionPlayer`: a paused
+  preview only draws when something changed, see
+  [Drawing on demand](/docs/video-composition/playback#drawing-on-demand).
+- `loopPeriod` / `loopDuration` on composition video items: repeat a passage of a
+  clip on a single decoder, see
+  [Looping an item](/docs/video-composition#looping-an-item).
+- `createVideoCompositionFramesExtractorSync` and the
+  `@azzapp/react-native-skia-video/frameImages` entry: decode and draw the frames
+  of a composition in a frame loop of your own, see
+  [Frame images](/docs/api#frame-images).
 
 ## What doesn't change
 
