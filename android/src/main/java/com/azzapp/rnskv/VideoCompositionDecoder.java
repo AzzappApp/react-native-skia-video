@@ -270,6 +270,23 @@ public class VideoCompositionDecoder {
   }
 
   /**
+   * Whether the frames of an item are decoded up to the given position, once {@link #render} was
+   * called with it (see {@link VideoCompositionItemDecoder#isDecodedUpTo}).
+   */
+  public boolean isItemDecodedUpTo(VideoComposition.Item item, long positionUs) {
+    VideoCompositionItemDecoder decoder = decoders.get(item);
+    return decoder != null && decoder.isDecodedUpTo(positionUs);
+  }
+
+  /**
+   * Whether the decoder of an item rendered a frame since it was opened.
+   */
+  public boolean hasRenderedItem(VideoComposition.Item item) {
+    VideoCompositionItemDecoder decoder = decoders.get(item);
+    return decoder != null && decoder.hasRenderedSinceOpened();
+  }
+
+  /**
    * Updates the video frames of the items live at the given position (see
    * {@link VideoComposition.Item#isLiveAt}) and returns them. The last frame of an item that is not
    * live is dropped: JS releases what it made of it.

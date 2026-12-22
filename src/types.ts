@@ -288,9 +288,10 @@ export type VideoCompositionVideoItem = VideoCompositionItemBase & {
    *
    * The decoder goes back to `startTime` while the last frame is held: leave
    * a few tenths of a second between the end of a pass and the next one (a
-   * `loopPeriod` greater than `loopDuration`), or each pass starts late. For
-   * a loop without a pause, alternate two items half a period apart, and
-   * fade from one to the other in `drawFrame`.
+   * `loopPeriod` greater than `loopDuration`), or each pass starts late in a
+   * preview (an export waits for the decoder). For a loop without a pause,
+   * alternate two items half a period apart, and fade from one to the other
+   * in `drawFrame`.
    *
    * Only the picture loops: with {@link audio}, the sound of the item plays
    * `duration` seconds of the file straight through.

@@ -78,8 +78,9 @@ Remember to add tests for your change if possible. Run the unit tests by:
 yarn test
 ```
 
-The seeks of the Android composition decoder have tests of their own, which
-need a JDK but no device nor Android SDK (`android/__tests__/decoder`):
+The seeks of the Android composition decoder, and the frames it gives an
+export, have tests of their own, which need a JDK but no device nor Android SDK
+(`android/__tests__/decoder`):
 
 ```sh
 yarn test:android-decoder

@@ -79,7 +79,8 @@ the item keeps one decoder, which goes back to `startTime` at each cycle.
 ```
 
 The decoder goes back while the last frame is held: leave a few tenths of a
-second between two passes, or each one starts late. For a loop without a
+second between two passes, or each one starts late in a preview (an export
+waits for the decoder: its passes start on time). For a loop without a
 pause, alternate two items and fade from one to the other in `drawFrame`.
 With passes of 4 s and fades of 0.5 s, a pass starts every 3.5 s, so each
 item loops every 7 s:
