@@ -59,6 +59,7 @@ public final class MediaCodec {
   public int flushes = 0;
 
   private Callback callback;
+  private android.view.Surface surface;
   private boolean started;
   private boolean released;
   private final ArrayDeque<Integer> inputOffers = new ArrayDeque<>();
@@ -86,7 +87,9 @@ public final class MediaCodec {
   }
 
   public void configure(
-    MediaFormat format, android.view.Surface surface, MediaCrypto crypto, int flags) {}
+    MediaFormat format, android.view.Surface surface, MediaCrypto crypto, int flags) {
+    this.surface = surface;
+  }
 
   public void start() {
     check();
@@ -138,6 +141,7 @@ public final class MediaCodec {
     outputDequeued[index] = false;
     if (render) {
       rendered.add(outputTimes[index]);
+      surface.consumer.accept(outputTimes[index]);
     }
   }
 

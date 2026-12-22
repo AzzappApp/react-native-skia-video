@@ -61,7 +61,8 @@ public:
 private:
   NSObject* lock;
   // Guards the two frame lists below, `hasLooped` (which one the decoder
-  // fills), `lastRequestedTime` and `lastFrameTime`. advanceDecoder appends to
+  // fills), `lastRequestedTime`, `lastFrameTime` and `cycleStart` (written
+  // under `lock` too: advanceDecoder reads it). advanceDecoder appends to
   // the lists on a decoding thread (see the frames extractor's decodeFrames)
   // while acquireFrameForTime erases from them and swaps them on the thread
   // that draws: a std::list mutated from both at once corrupts.
@@ -105,12 +106,25 @@ private:
   // start for a plain item, `compositionStartTime + k * loopPeriod` for a
   // looping one. Source position = startTime + (currentTime - cycleStart).
   double cycleStart = 0;
+  // The index of that cycle (k), 0 for a plain item.
+  int64_t cycle = 0;
+  // Where the reader starts in the passage, in seconds, and whether it handed
+  // a frame out since it was set up (see advanceDecoder).
+  double readerOffset = 0;
+  bool readerHasFrames = false;
   // Last composition time seen by advanceDecoder (-1: none since setup): a
   // clock that jumps back — the composition wrapped — is detected against
   // it, never against cycleStart, which may already sit on the next cycle.
   double lastAdvanceTime = -1;
 
-  void setupReader(CMTime initialTime);
+  // Sets the reader up where the composition is, at `compositionTime`.
+  void setupReaderAt(CMTime compositionTime);
+  // Sets the reader up `offset` seconds into the passage, for the given cycle
+  // of a looping item.
+  void setupReader(double offset, int64_t cycle = 0);
+  // Where the reader of a looping item starts in the passage to decode its
+  // last frame, in seconds.
+  double passageTailOffset() const;
   // A release in two steps (see seek), each beginRelease followed by one
   // endRelease. beginRelease has the decoding pass give up and drops the
   // frames, without waiting for the pass.

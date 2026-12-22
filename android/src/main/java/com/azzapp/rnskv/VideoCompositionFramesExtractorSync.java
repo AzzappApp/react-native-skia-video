@@ -4,9 +4,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -25,17 +23,19 @@ public class VideoCompositionFramesExtractorSync {
   private boolean decoding = false;
   private long decodingTimeUs;
 
-  private final Map<VideoComposition.Item, Long> itemsTimes = new HashMap<>();
-
-  private final Set<VideoComposition.Item> itemsEnded = new HashSet<>();
-
   private final Map<String, Long> renderedTimes = new HashMap<>();
 
   private HandlerThread exportThread = null;
 
   private Handler handler;
 
+  // The frames asked for last, cancelled by release.
   private volatile CompletableFuture<Map<String, VideoFrame>> future;
+
+  // The frames being decoded, those of decodingTimeUs. Both are set by the task that decodes them,
+  // on the export thread, rather than by the thread asking for them: an image of the previous time,
+  // reported in between, would resolve the new future with the previous frames.
+  private CompletableFuture<Map<String, VideoFrame>> decodingFuture;
 
   // A decoder error reported while no frames were being decoded, thrown by the next
   // decodeCompositionFrames. Accessed on the export thread only.
@@ -55,8 +55,8 @@ public class VideoCompositionFramesExtractorSync {
       try {
         decoder.prepare();
         decoder.setOnErrorListener(this::handleError);
-        decoder.setOnFrameAvailableListener(this::onFrameAvailable);
-        decoder.setOnItemEndReachedListener(this::onItemEndReached);
+        decoder.setOnFrameAvailableListener((item, presentationTimeUs) -> onItemDecoded());
+        decoder.setOnItemEndReachedListener(item -> onItemDecoded());
         decoder.setOnItemImageAvailableListener(this::onItemImageAvailable);
         decoder.start();
       } catch (Exception e) {
@@ -84,7 +84,6 @@ public class VideoCompositionFramesExtractorSync {
    * @return a map of item id to video frame
    */
   public Map<String, VideoFrame> decodeCompositionFrames(double time) throws Exception {
-    decodingTimeUs = TimeHelpers.secToUs(time);
     CompletableFuture<Map<String, VideoFrame>> future = new CompletableFuture<>();
     this.future = future;
     handler.post(() -> {
@@ -93,6 +92,8 @@ public class VideoCompositionFramesExtractorSync {
         pendingError = null;
         return;
       }
+      decodingTimeUs = TimeHelpers.secToUs(time);
+      decodingFuture = future;
       try {
         // Opens the decoders of the items that became live, closes the others.
         decoder.updateDecoders(decodingTimeUs, false);
@@ -128,58 +129,33 @@ public class VideoCompositionFramesExtractorSync {
     }
   }
 
-  private void onFrameAvailable(VideoComposition.Item item, long presentationTimeUs) {
-    itemsTimes.put(item, presentationTimeUs);
-    if (decoding) {
-      checkIfFrameDecoded();
-    }
-  }
-
-  private void onItemEndReached(VideoComposition.Item item) {
-    itemsEnded.add(item);
+  private void onItemDecoded() {
     if (decoding) {
       checkIfFrameDecoded();
     }
   }
 
   private void checkIfFrameDecoded() {
-    boolean allItemsReady = true;
-    for (VideoComposition.Item item : composition.getItems()) {
-      // Only the live items' frames are handed out (see updateVideosFrames). After its end, an
-      // item's decoder is closed: its last frame has nothing to wait for.
-      if (!item.isVideo() || !item.isLiveAt(decodingTimeUs) || !item.isDecodedAt(decodingTimeUs)) {
-        continue;
-      }
-      // Before the frame times: an item can end before its first frame.
-      if (itemsEnded.contains(item)) {
-        continue;
-      }
-      if (!itemsTimes.containsKey(item)) {
-        allItemsReady = false;
-        continue;
-      }
-      Long itemTime = itemsTimes.get(item);
-      if (itemTime == null) {
-        allItemsReady = false;
-        continue;
-      }
-      long itemCurrentTimeUs = itemTime;
-      long startTimeUs = TimeHelpers.secToUs(item.getStartTime());
-      long compositionStartTimeUs = TimeHelpers.secToUs(item.getCompositionStartTime());
-      if (itemCurrentTimeUs - startTimeUs < decodingTimeUs - compositionStartTimeUs) {
-        allItemsReady = false;
-      }
-    }
+    // First: rendering a time may position the decoder of an item again (see
+    // VideoCompositionItemDecoder#render), whose frames are then to wait for.
     Map<String, Long> renderedTimes = decoder.render(decodingTimeUs, false);
     renderedTimes.forEach((itemId, time) -> {
       if (time != null) {
         this.renderedTimes.put(itemId, time);
       }
     });
-    if (allItemsReady) {
-      decoding = false;
-      resolveIfReady();
+    for (VideoComposition.Item item : composition.getItems()) {
+      // Only the live items' frames are handed out (see updateVideosFrames). After its end, an
+      // item's decoder is closed: its last frame has nothing to wait for.
+      if (!item.isVideo() || !item.isLiveAt(decodingTimeUs) || !item.isDecodedAt(decodingTimeUs)) {
+        continue;
+      }
+      if (!decoder.isItemDecodedUpTo(item, decodingTimeUs)) {
+        return;
+      }
     }
+    decoding = false;
+    resolveIfReady();
   }
 
   private void onItemImageAvailable(VideoComposition.Item item) {
@@ -189,7 +165,7 @@ public class VideoCompositionFramesExtractorSync {
   }
 
   private void handleError(Exception e) {
-    CompletableFuture<Map<String, VideoFrame>> future = this.future;
+    CompletableFuture<Map<String, VideoFrame>> future = decodingFuture;
     if (future == null || future.isDone()) {
       // No frames are being decoded: thrown by the next decodeCompositionFrames.
       if (pendingError == null) {
@@ -201,7 +177,7 @@ public class VideoCompositionFramesExtractorSync {
   }
 
   private void resolveIfReady() {
-    CompletableFuture<Map<String, VideoFrame>> future = this.future;
+    CompletableFuture<Map<String, VideoFrame>> future = decodingFuture;
     // An image can be available before the first decodeCompositionFrames.
     if (future == null) {
       return;
@@ -214,7 +190,9 @@ public class VideoCompositionFramesExtractorSync {
       VideoFrame videoFrame = videoFrames.getOrDefault(item.getId(), null);
       if (videoFrame == null) {
         // An item that ended without a frame has none to wait for.
-        if (itemsEnded.contains(item) || !item.isDecodedAt(decodingTimeUs)) {
+        boolean endedWithoutFrame = decoder.isItemDecodedUpTo(item, decodingTimeUs)
+          && !decoder.hasRenderedItem(item);
+        if (endedWithoutFrame || !item.isDecodedAt(decodingTimeUs)) {
           continue;
         }
         return;
