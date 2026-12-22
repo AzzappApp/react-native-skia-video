@@ -1,5 +1,5 @@
 import type { SkCanvas, SkImage, SkSurface } from 'react-native-skia';
-import { Skia, useGpu } from 'react-native-skia';
+import { Skia, useGPU } from 'react-native-skia';
 import {
   useSharedValue,
   useFrameCallback,
@@ -160,7 +160,7 @@ export const useVideoCompositionPlayer = <T = undefined>({
   // player is made again, its frames turned into images on the new device
   // (see getFrameImageContext). Its surface does not wait for this render:
   // see `surfaceDevice`.
-  const gpu = useGpu();
+  const gpu = useGPU();
 
   // The context the frames are turned into images with comes first: on a
   // device whose GPU can't draw them, there is no player, and the error goes
@@ -224,7 +224,7 @@ export const useVideoCompositionPlayer = <T = undefined>({
   // every frame, on the UI runtime: once that device has been replaced, React
   // Native Skia destroys it as soon as a view presents on the new one, and
   // drawing into the surface then writes into freed GPU buffers. The render
-  // that `useGpu` brings comes frames later.
+  // that `useGPU` brings comes frames later.
   const surfaceDevice = useSharedValue('');
   // 'onDemand': whether a draw was asked for, and the images of the frames
   // last drawn, by item.

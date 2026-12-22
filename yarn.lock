@@ -57,8 +57,8 @@ __metadata:
     react-native-reanimated: "npm:^4.8.0"
     react-native-safe-area-context: "npm:^5.11.1"
     react-native-screens: "npm:^4.30.1"
-    react-native-skia: "npm:^3.11.0"
-    react-native-webgpu: "npm:^0.23.0"
+    react-native-skia: "npm:^3.15.0"
+    react-native-webgpu: "npm:^0.30.0"
     react-native-worklets: "npm:^0.14.0"
   languageName: unknown
   linkType: soft
@@ -95,8 +95,8 @@ __metadata:
     react-native: "npm:0.88.1"
     react-native-builder-bob: "npm:^0.43.1"
     react-native-reanimated: "npm:^4.8.0"
-    react-native-skia: "npm:^3.11.0"
-    react-native-webgpu: "npm:^0.23.0"
+    react-native-skia: "npm:^3.15.0"
+    react-native-webgpu: "npm:^0.30.0"
     react-native-worklets: "npm:^0.14.0"
     react-test-renderer: "npm:19.3.0"
     release-it: "npm:^21.1.0"
@@ -107,8 +107,8 @@ __metadata:
     react: "*"
     react-native: ">= 0.81.0"
     react-native-reanimated: ">= 4.2.1"
-    react-native-skia: ">= 3.10.0"
-    react-native-webgpu: ">= 0.23.0"
+    react-native-skia: ">= 3.15.0"
+    react-native-webgpu: ">= 0.24.0"
     react-native-worklets: ">= 0.10.0"
   languageName: unknown
   linkType: soft
@@ -11825,36 +11825,11 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-skia-graphite-apple-ios@npm:158.0.0":
-  version: 158.0.0
-  resolution: "react-native-skia-graphite-apple-ios@npm:158.0.0"
-  checksum: 10/7f423cbdbfae99aaa6d666269730e249fa51bfa35b95f936f493831c0dddf2abf8738ffced72f32b6c6110b9e35edd2f63abece2c6baf13b1cc5330f55334994
-  languageName: node
-  linkType: hard
-
-"react-native-skia-graphite-apple-macos@npm:158.0.0":
-  version: 158.0.0
-  resolution: "react-native-skia-graphite-apple-macos@npm:158.0.0"
-  checksum: 10/28c0252fdf8c0a91227530c419fe34b946e3e346c5c6f042a9b08f13fd9999e5457867ee16661bce7718994c2c9ead9b6a2d93587ed237d8a2249a879c3dfe8d
-  languageName: node
-  linkType: hard
-
-"react-native-skia-graphite-apple-tvos@npm:158.0.0":
-  version: 158.0.0
-  resolution: "react-native-skia-graphite-apple-tvos@npm:158.0.0"
-  checksum: 10/93e8e9ba716f150e8ee24f81dc73385a6205316d604d44e0393eda6c94ee42a529ccbd7eb921e7ac861c0c43b02670236f782c5519efce1474fd0ba5d0d8317a
-  languageName: node
-  linkType: hard
-
-"react-native-skia@npm:^3.11.0":
-  version: 3.11.0
-  resolution: "react-native-skia@npm:3.11.0"
+"react-native-skia@npm:^3.15.0":
+  version: 3.15.0
+  resolution: "react-native-skia@npm:3.15.0"
   dependencies:
     canvaskit-wasm: "npm:0.41.1"
-    react-native-skia-graphite-apple-ios: "npm:158.0.0"
-    react-native-skia-graphite-apple-macos: "npm:158.0.0"
-    react-native-skia-graphite-apple-tvos: "npm:158.0.0"
-    react-native-webgpu-dawn: "npm:158.0.0"
     react-reconciler: "npm:0.33.0"
   peerDependencies:
     react: ">=19.0"
@@ -11870,22 +11845,13 @@ __metadata:
       optional: true
   bin:
     setup-skia-web: scripts/setup-canvaskit.js
-  checksum: 10/5479b42080cd597ccaefd94d884195027d2d533c34211ad25d1f961a800a2f64d36f1b7538bddcc35acd668168425729793e66b1d1de615674f3c459bd5f5281
+  checksum: 10/de1820d05649302057d50f551350b9b9e19b996c13cffe8c4ebd07f41d596c87c95139d768124826e752c8ad6b5eb7ce5e6ed1676d79f9408b00af918843f188
   languageName: node
   linkType: hard
 
-"react-native-webgpu-dawn@npm:158.0.0":
-  version: 158.0.0
-  resolution: "react-native-webgpu-dawn@npm:158.0.0"
-  checksum: 10/13d2f6bde6e057b16ca75f884875b2209088cbe23874fabe9fd1bc97342e257c1457d5f2ab3717323d1ce59e5ecf5e0cce1fa23109c0cd20033e5bdf5f55046f
-  languageName: node
-  linkType: hard
-
-"react-native-webgpu@npm:^0.23.0":
-  version: 0.23.0
-  resolution: "react-native-webgpu@npm:0.23.0"
-  dependencies:
-    react-native-webgpu-dawn: "npm:158.0.0"
+"react-native-webgpu@npm:^0.30.0":
+  version: 0.30.0
+  resolution: "react-native-webgpu@npm:0.30.0"
   peerDependencies:
     react: "*"
     react-native: ">=0.81.0"
@@ -11896,7 +11862,7 @@ __metadata:
       optional: true
     react-native-worklets:
       optional: true
-  checksum: 10/5f4246baf7dd295207c4fd07bb789de6ec3b5999e4a215781e61342bbcacd862639e93a0050db31a138358ada1bce526614ca47ca05f42e748d0493a7b7116e6
+  checksum: 10/bca90d9fdb982adf9660941e42fcb1b99263ae4394ff6e159ac003a9ff79b58feec4ab054ec84c9d1a1b255869faa14e233cf75a7638cbdef510549758a79c83
   languageName: node
   linkType: hard
 

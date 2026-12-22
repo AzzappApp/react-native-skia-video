@@ -69,7 +69,7 @@ jest.mock('react-native-skia', () => ({
       },
     },
   },
-  useGpu: () => mockGpu,
+  useGPU: () => mockGpu,
 }));
 
 jest.mock('../utils/skiaDeviceId', () => () => 'device');

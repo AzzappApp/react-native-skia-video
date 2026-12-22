@@ -37,16 +37,15 @@ The library relies on the following peer dependencies:
 | Package | Version |
 | --- | --- |
 | `react-native` | `>= 0.81.0` (required by React Native WebGPU) |
-| `react-native-skia` | `>= 3.10.0` |
-| `react-native-webgpu` | `>= 0.23.0` (same Dawn release as React Native Skia) |
+| `react-native-skia` | `>= 3.15.0` |
+| `react-native-webgpu` | `>= 0.24.0` (same Dawn release as React Native Skia) |
 | `react-native-reanimated` | `>= 4.2.1` (required by React Native WebGPU) |
 | `react-native-worklets` | `>= 0.10.0` |
 
 React Native Skia and React Native WebGPU must link the same Dawn release
-(the Android build fails with a `Dawn version mismatch` error otherwise). Both
-take it from the `react-native-webgpu-dawn` package: check that a single
-version of it is installed (`yarn why react-native-webgpu-dawn`), and upgrade
-the two packages together (see the
+(the Android build fails with a `Dawn version mismatch` error otherwise). Each
+package names the release of its binaries in its `binaries.json`: check that the
+two have the same `version`, and upgrade the packages together (see the
 [compatibility table](https://wcandillon.github.io/react-native-webgpu/docs/integrations/react-native-skia#compatibility)).
 
 It ships native code for **iOS** (AVFoundation, iOS 16 or above) and
