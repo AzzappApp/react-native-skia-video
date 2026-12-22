@@ -29,7 +29,13 @@ public class VideoCompositionFramesExtractorSync {
 
   private Handler handler;
 
+  // The frames asked for last, cancelled by release.
   private volatile CompletableFuture<Map<String, VideoFrame>> future;
+
+  // The frames being decoded, those of decodingTimeUs. Both are set by the task that decodes them,
+  // on the export thread, rather than by the thread asking for them: an image of the previous time,
+  // reported in between, would resolve the new future with the previous frames.
+  private CompletableFuture<Map<String, VideoFrame>> decodingFuture;
 
   // A decoder error reported while no frames were being decoded, thrown by the next
   // decodeCompositionFrames. Accessed on the export thread only.
@@ -78,7 +84,6 @@ public class VideoCompositionFramesExtractorSync {
    * @return a map of item id to video frame
    */
   public Map<String, VideoFrame> decodeCompositionFrames(double time) throws Exception {
-    decodingTimeUs = TimeHelpers.secToUs(time);
     CompletableFuture<Map<String, VideoFrame>> future = new CompletableFuture<>();
     this.future = future;
     handler.post(() -> {
@@ -87,6 +92,8 @@ public class VideoCompositionFramesExtractorSync {
         pendingError = null;
         return;
       }
+      decodingTimeUs = TimeHelpers.secToUs(time);
+      decodingFuture = future;
       try {
         // Opens the decoders of the items that became live, closes the others.
         decoder.updateDecoders(decodingTimeUs, false);
@@ -158,7 +165,7 @@ public class VideoCompositionFramesExtractorSync {
   }
 
   private void handleError(Exception e) {
-    CompletableFuture<Map<String, VideoFrame>> future = this.future;
+    CompletableFuture<Map<String, VideoFrame>> future = decodingFuture;
     if (future == null || future.isDone()) {
       // No frames are being decoded: thrown by the next decodeCompositionFrames.
       if (pendingError == null) {
@@ -170,7 +177,7 @@ public class VideoCompositionFramesExtractorSync {
   }
 
   private void resolveIfReady() {
-    CompletableFuture<Map<String, VideoFrame>> future = this.future;
+    CompletableFuture<Map<String, VideoFrame>> future = decodingFuture;
     // An image can be available before the first decodeCompositionFrames.
     if (future == null) {
       return;

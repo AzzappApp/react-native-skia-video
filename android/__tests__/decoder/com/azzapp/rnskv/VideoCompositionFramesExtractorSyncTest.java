@@ -191,6 +191,17 @@ public class VideoCompositionFramesExtractorSyncTest {
       checkFrames("a still of a looping item in a cycle", stills, decodedAhead, 10);
     }
 
+    // Another thread asks for the next frames while messages of the previous ones are queued.
+    Looper.pauseNs = 100_000;
+    VideoComposition.Item[] clips = new VideoComposition.Item[5];
+    for (int i = 0; i < clips.length; i++) {
+      clips[i] = new VideoComposition.Item("clip" + i, "/video.mp4", i * 2, startTime, 2);
+    }
+    for (int decodedAhead : DECODED_AHEAD) {
+      checkExport("a sequence of clips", composition(10, clips), decodedAhead);
+    }
+    Looper.pauseNs = 0;
+
     checks++;
     if (!MediaCodec.errors.isEmpty()) {
       failures.add("the decoders used as MediaCodec does not allow: " + MediaCodec.errors.get(0));
