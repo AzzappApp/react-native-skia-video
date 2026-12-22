@@ -101,6 +101,15 @@ private:
   std::optional<double> lastFrameTime;
   std::shared_ptr<VideoFrame> currentFrame;
 
+  // Composition time at which the reader's current cycle begins: the item's
+  // start for a plain item, `compositionStartTime + k * loopPeriod` for a
+  // looping one. Source position = startTime + (currentTime - cycleStart).
+  double cycleStart = 0;
+  // Last composition time seen by advanceDecoder (-1: none since setup): a
+  // clock that jumps back — the composition wrapped — is detected against
+  // it, never against cycleStart, which may already sit on the next cycle.
+  double lastAdvanceTime = -1;
+
   void setupReader(CMTime initialTime);
   // A release in two steps (see seek), each beginRelease followed by one
   // endRelease. beginRelease has the decoding pass give up and drops the
@@ -114,6 +123,7 @@ private:
   void resetFrames();
   // Releases both frame lists. Callers hold `framesMutex`.
   void releaseFrames();
+  double passageSeconds() const;
   double mapSourceTimeToTarget(CMTime sourceTime);
 };
 

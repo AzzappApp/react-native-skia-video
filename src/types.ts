@@ -280,6 +280,30 @@ type VideoCompositionItemBase = {
 export type VideoCompositionVideoItem = VideoCompositionItemBase & {
   kind?: 'video';
   /**
+   * Repeats a passage of the file for as long as the item lasts, on the
+   * item's one decoder: every `loopPeriod` seconds of the composition, the
+   * item plays its file again from `startTime`, for {@link loopDuration}
+   * seconds, then holds the last frame until the next cycle. `duration` still
+   * bounds the item in the composition.
+   *
+   * The decoder goes back to `startTime` while the last frame is held: leave
+   * a few tenths of a second between the end of a pass and the next one (a
+   * `loopPeriod` greater than `loopDuration`), or each pass starts late. For
+   * a loop without a pause, alternate two items half a period apart, and
+   * fade from one to the other in `drawFrame`.
+   *
+   * Only the picture loops: with {@link audio}, the sound of the item plays
+   * `duration` seconds of the file straight through.
+   *
+   * Set both `loopPeriod` and `loopDuration`, or neither.
+   */
+  loopPeriod?: number;
+  /**
+   * How long each pass of a looping item lasts, in seconds of the file from
+   * `startTime`. See {@link loopPeriod}.
+   */
+  loopDuration?: number;
+  /**
    * If provided, the resolution to scale the video to.
    * If not provided, the original resolution of the video will be used.
    * Downscaling the video can improve performance.

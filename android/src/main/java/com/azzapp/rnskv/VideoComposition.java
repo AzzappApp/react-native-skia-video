@@ -64,6 +64,11 @@ public class VideoComposition {
     // Fades of an audio item, in seconds (see types.ts).
     private double audioFadeIn = 0;
     private double audioFadeOut = 0;
+    // A looping item (see types.ts): every loopPeriod seconds of the
+    // composition, a cycle, its decoder plays its passage again, the
+    // loopDuration seconds of the file from startTime.
+    private double loopPeriod = 0;
+    private double loopDuration = 0;
 
     public Item() {
     }
@@ -165,6 +170,18 @@ public class VideoComposition {
         gain = Math.min(gain, (duration - localTime) / fadeOut);
       }
       return volume * Math.max(0, Math.min(1, gain));
+    }
+
+    public double getLoopPeriod() {
+      return loopPeriod;
+    }
+
+    public double getLoopDuration() {
+      return loopDuration;
+    }
+
+    public boolean loops() {
+      return loopPeriod > 0 && loopDuration > 0;
     }
   }
 }

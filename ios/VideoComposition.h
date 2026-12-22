@@ -23,6 +23,14 @@ public:
   // Fades of an audio item, in seconds (see types.ts).
   double audioFadeIn = 0;
   double audioFadeOut = 0;
+  // A looping item (see types.ts): every loopPeriod seconds of the
+  // composition, a cycle, its decoder plays its passage again, the loopDuration
+  // seconds of the file from startTime.
+  double loopPeriod = 0;
+  double loopDuration = 0;
+  bool loops() const {
+    return loopPeriod > 0 && loopDuration > 0;
+  }
 
   // How long before it starts and after it ends an item is live, in seconds
   // (see isLiveAt).
@@ -100,6 +108,18 @@ public:
         auto prop = jsItem.getProperty(runtime, "maxLongSide");
         if (prop.isNumber()) {
           item->maxLongSide = prop.asNumber();
+        }
+      }
+      if (jsItem.hasProperty(runtime, "loopPeriod")) {
+        auto prop = jsItem.getProperty(runtime, "loopPeriod");
+        if (prop.isNumber()) {
+          item->loopPeriod = prop.asNumber();
+        }
+      }
+      if (jsItem.hasProperty(runtime, "loopDuration")) {
+        auto prop = jsItem.getProperty(runtime, "loopDuration");
+        if (prop.isNumber()) {
+          item->loopDuration = prop.asNumber();
         }
       }
 

@@ -131,6 +131,20 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
 
   private Surface surface;
 
+  /**
+   * Composition time (µs) at which the decoder's current cycle begins: the
+   * item's start for a plain item, {@code compositionStartTime + k * loopPeriod}
+   * for a looping one. Source position = startTime + (compositionTime - cycleStart).
+   */
+  private long cycleStartUs = 0;
+
+  /**
+   * Last composition time rendered (-1: none since the last seek): a clock
+   * that jumps back — the composition wrapped — is detected against it,
+   * never against cycleStartUs, which may already sit on the next cycle.
+   */
+  private long lastRenderTimeUs = -1;
+
   private final Stack<Frame> freeFrames = new Stack<>();
 
   private final List<Frame> pendingFrames = new ArrayList<>();
@@ -500,7 +514,7 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
     }
     boolean outputEOS = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
     boolean sampleOutOfBounds =
-      info.presentationTimeUs > TimeHelpers.secToUs(item.getStartTime() + item.getDuration());
+      info.presentationTimeUs > TimeHelpers.secToUs(item.getStartTime()) + passageUs();
     boolean sampleBeforeStartTime =
       info.presentationTimeUs < TimeHelpers.secToUs(item.getStartTime());
 
@@ -569,6 +583,39 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
     // Do nothing
   }
 
+  /** Source seconds read per cycle (the whole item when it does not loop), in µs. */
+  private long passageUs() {
+    return TimeHelpers.secToUs(item.loops() ? item.getLoopDuration() : item.getDuration());
+  }
+
+  /**
+   * Looping item: rewinds to the start of the passage for the cycle beginning
+   * at {@code nextCycleStartUs}. Called once the passage's frames have all
+   * been rendered, so the flush drops nothing that was still due; the last
+   * rendered frame stays on the surface until the next cycle's first frame is
+   * due (hasRenderedFrame stays true: nothing renders ahead of its time).
+   */
+  private void rewind(long nextCycleStartUs) {
+    freeFrames.addAll(pendingFrames);
+    pendingFrames.clear();
+    codec.flush();
+    long passageStartUs = TimeHelpers.secToUs(item.getStartTime());
+    extractor.seekTo(passageStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+    itemEndReached = false;
+    inputEOS = false;
+    cycleStartUs = nextCycleStartUs;
+    // the frames of the new cycle start over: no previous frame to be early against
+    lastFrameTimeUs = null;
+    // and the decoder catches up to the start of the passage again (see seekExtractor)
+    seekTargetUs = passageStartUs;
+    catchingUp = true;
+    scrubbing = false;
+    long syncTimeUs = extractor.getSampleTime();
+    availableFromUs = syncTimeUs >= 0 ? syncTimeUs : Long.MAX_VALUE;
+    lastQueuedSyncTimeUs = Long.MIN_VALUE;
+    codec.start();
+  }
+
   /**
    * How early a frame is due, before its timestamp: by less than a third of its interval to the
    * previous frame, and less than 1/90 s (a third of a 30 fps frame).
@@ -601,14 +648,36 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
   }
 
   synchronized public Long render(long compositionTimeUs) {
+    // Open but not started yet (see start): nothing decoded, nothing to rewind.
+    if (codec != null && started && item.loops()) {
+      long compositionStartUs = TimeHelpers.secToUs(item.getCompositionStartTime());
+      long periodUs = TimeHelpers.secToUs(item.getLoopPeriod());
+      long itemEndUs = compositionStartUs + TimeHelpers.secToUs(item.getDuration());
+      boolean jumpedBack = lastRenderTimeUs >= 0 && compositionTimeUs < lastRenderTimeUs - 500_000L;
+      lastRenderTimeUs = compositionTimeUs;
+      if (jumpedBack) {
+        // the composition wrapped (or the clock jumped back): reposition
+        // where the clock is — explicit seeks come through seekTo
+        seekTo(compositionTimeUs);
+        return null;
+      }
+      if (itemEndReached && pendingFrames.isEmpty() && cycleStartUs + periodUs < itemEndUs) {
+        // a clock already past the next cycle (long stall) goes straight to
+        // the cycle containing it
+        long elapsed = Math.max(compositionTimeUs - compositionStartUs, 0);
+        long current = compositionStartUs + (elapsed / periodUs) * periodUs;
+        rewind(Math.max(cycleStartUs + periodUs, current));
+        return null;
+      }
+    }
     if (codec == null || pendingFrames.isEmpty()) {
       return null;
     }
-    long compositionStartTimeUs = TimeHelpers.secToUs(item.getCompositionStartTime());
     long startTimeUs = TimeHelpers.secToUs(item.getStartTime());
-    // The time of the video at compositionTimeUs: not clamped to the start of the item, unlike a
-    // seek's (see getItemTimeUs).
-    long positionUs = startTimeUs + compositionTimeUs - compositionStartTimeUs;
+    // The time of the video at compositionTimeUs, counted from the start of the current cycle: the
+    // item's start in the composition when it does not loop. Not clamped to the start of the item,
+    // unlike a seek's (see getItemTimeUs).
+    long positionUs = startTimeUs + compositionTimeUs - cycleStartUs;
 
     Frame frameToRender = null;
     if (catchingUp) {
@@ -700,7 +769,12 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
     long targetUs = getItemTimeUs(time);
     // Reads the file: outside of the lock, which render and the decoder's callbacks take, and only
     // if the decoder can decode on otherwise (a seek back flushes it).
-    long syncTimeUs = hasFramesFrom(targetUs) ? findSyncTimeBefore(targetUs) : Long.MAX_VALUE;
+    // A looping item is always positioned again (no sync sample looked up, so it can't decode on):
+    // the same time of the item is in every cycle, and the cycle follows the position (see
+    // seekExtractor).
+    long syncTimeUs = !item.loops() && hasFramesFrom(targetUs)
+      ? findSyncTimeBefore(targetUs)
+      : Long.MAX_VALUE;
     synchronized (this) {
       // A closed decoder is positioned when it is opened.
       if (codec == null) {
@@ -802,11 +876,18 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
 
   /**
    * The time of the item at a position of the composition, in the presentation times of its
-   * frames: its start before it starts.
+   * frames: its start before it starts, and for a looping item the time within its passage.
    */
   private long getItemTimeUs(long compositionTimeUs) {
-    long itemTimeUs = compositionTimeUs - TimeHelpers.secToUs(item.getCompositionStartTime());
-    return TimeHelpers.secToUs(item.getStartTime()) + Math.max(itemTimeUs, 0);
+    long itemTimeUs =
+      Math.max(compositionTimeUs - TimeHelpers.secToUs(item.getCompositionStartTime()), 0);
+    if (item.loops()) {
+      // inside the cycle that contains the position; past the passage there is nothing left to
+      // read, the next cycle is prepared by render()
+      long periodUs = TimeHelpers.secToUs(item.getLoopPeriod());
+      itemTimeUs = Math.min(itemTimeUs % periodUs, passageUs());
+    }
+    return TimeHelpers.secToUs(item.getStartTime()) + itemTimeUs;
   }
 
   /**
@@ -814,8 +895,16 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
    * decoder catches up to that position (see {@link #catchingUp}).
    */
   private void seekExtractor(long time) {
+    long compositionStartUs = TimeHelpers.secToUs(item.getCompositionStartTime());
+    cycleStartUs = compositionStartUs;
+    if (item.loops()) {
+      // the cycle that contains `time`
+      long periodUs = TimeHelpers.secToUs(item.getLoopPeriod());
+      cycleStartUs = compositionStartUs + (Math.max(time - compositionStartUs, 0) / periodUs) * periodUs;
+    }
     long seekTime = getItemTimeUs(time);
     extractor.seekTo(seekTime, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+    lastRenderTimeUs = -1;
     itemEndReached = false;
     hasRenderedFrame = false;
     lastFrameTimeUs = null;

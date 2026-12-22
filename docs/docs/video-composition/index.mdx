@@ -60,6 +60,41 @@ There are two kinds of items:
 Download or copy remote media before adding it to a composition.
 :::
 
+## Looping an item
+
+To repeat a short clip over a long stretch of the timeline, set `loopPeriod`
+and `loopDuration` on a single item rather than adding an item per repeat:
+the item keeps one decoder, which goes back to `startTime` at each cycle.
+
+```ts
+{
+  id: 'background',
+  path: '/local/path/to/clip.mp4',
+  compositionStartTime: 0,
+  duration: 60,      // the item lasts the whole minute…
+  startTime: 2,
+  loopDuration: 4,   // …playing the file from 2 s to 6 s…
+  loopPeriod: 4.5,   // …every 4.5 s, its last frame held in between
+}
+```
+
+The decoder goes back while the last frame is held: leave a few tenths of a
+second between two passes, or each one starts late. For a loop without a
+pause, alternate two items and fade from one to the other in `drawFrame`.
+With passes of 4 s and fades of 0.5 s, a pass starts every 3.5 s, so each
+item loops every 7 s:
+
+```ts
+const pass = { path, startTime: 2, loopDuration: 4, loopPeriod: 7 };
+const items = [
+  { ...pass, id: 'even', compositionStartTime: 0, duration: 60 },
+  { ...pass, id: 'odd', compositionStartTime: 3.5, duration: 56.5 },
+];
+```
+
+Only the picture loops: the sound of an item with `audio` plays straight
+through its `duration`.
+
 ## The drawFrame worklet
 
 `drawFrame` is called for **every rendered frame** — on the UI thread during
