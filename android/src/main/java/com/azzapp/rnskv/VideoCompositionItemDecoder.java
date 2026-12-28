@@ -112,6 +112,8 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
 
   private int rotation;
 
+  private boolean hdr;
+
   private boolean prepared = false;
 
   private boolean started = false;
@@ -181,6 +183,27 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
   }
 
   /**
+  * Evaluates if the MediaFormat contains HDR metadata or uses Dolby Vision.
+  */
+  private boolean isHdr(MediaFormat format, String mime) {
+    // Check for Dolby Vision
+    if ("video/dolby-vision".equalsIgnoreCase(mime)) {
+      return true;
+    }
+
+    // Check for PQ (ST2084) or HLG Color Transfer Curves
+    if (format.containsKey(MediaFormat.KEY_COLOR_TRANSFER)) {
+      int transfer = format.getInteger(MediaFormat.KEY_COLOR_TRANSFER);
+      if (transfer == MediaFormat.COLOR_TRANSFER_ST2084 || 
+          transfer == MediaFormat.COLOR_TRANSFER_HLG) {
+        return true;
+      }
+    }
+
+    return format.containsKey(MediaFormat.KEY_HDR_STATIC_INFO);
+  }
+
+  /**
    * Reads the format of the item. The decoder itself is created by {@link #open}.
    *
    * @throws IOException if the item cannot be read
@@ -205,6 +228,15 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
     videoHeight = format.getInteger(MediaFormat.KEY_HEIGHT);
     extractor.selectTrack(trackIndex);
     rotation = format.containsKey(MediaFormat.KEY_ROTATION) ? format.getInteger(MediaFormat.KEY_ROTATION) : 0;
+    hdr = isHdr(format, mime);
+
+    if (hdr) {
+      mime = MediaFormat.MIMETYPE_VIDEO_HEVC;
+      format.setString(MediaFormat.KEY_MIME, mime);
+      format.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_HLG);
+      format.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT2020);
+    }
+
     prepared = true;
   }
 
@@ -451,6 +483,10 @@ public class VideoCompositionItemDecoder extends MediaCodec.Callback {
    */
   public int getRotation() {
     return rotation;
+  }
+
+  public boolean getHdr() {
+    return hdr;
   }
 
   /**

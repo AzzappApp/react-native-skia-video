@@ -58,7 +58,8 @@ export const convertFrameIOS = (
     drawFrameInto(
       device,
       makeConversionBindGroup(device, externalTexture, uniformBuffer),
-      texture
+      texture,
+      false
     );
   } finally {
     // Once the commands sampling the frame are submitted, never before.
@@ -169,7 +170,7 @@ export const convertFrameAndroid = (
           crop.y / uprightHeight,
         ])
       );
-      drawFrameInto(device, importedBuffer.bindGroup, texture);
+      drawFrameInto(device, importedBuffer.bindGroup, texture, frame.hdr);
       return texture;
     } finally {
       // Once the commands sampling the buffer are submitted, never before.
