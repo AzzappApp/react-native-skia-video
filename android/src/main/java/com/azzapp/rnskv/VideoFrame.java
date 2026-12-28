@@ -9,7 +9,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * A frame in a buffer of the decoder, in its own YUV layout (see
  * {@link ImageReaderFrameExtractor}): JS converts the region `cropRect` of the
  * buffer to RGB, rotates it clockwise by `sourceRotation` and scales it to
- * width × height.
+ * width × height. `hdr` indicates whether those pixels use an HDR transfer
+ * function.
  */
 public class VideoFrame {
   private static final AtomicLong NEXT_ID = new AtomicLong(1);
@@ -22,6 +23,7 @@ public class VideoFrame {
   private final Rect cropRect;
   private final int sourceRotation;
   private final int generation;
+  private final boolean hdr;
   private volatile boolean decoderReleased = false;
 
   public VideoFrame(
@@ -32,7 +34,9 @@ public class VideoFrame {
     Rect cropRect,
     int sourceRotation
   ) {
-    this(hardwareBuffer, width, height, timestampNs, cropRect, sourceRotation, 0);
+    this(
+      hardwareBuffer, width, height, timestampNs, cropRect, sourceRotation, 0, false
+    );
   }
 
   /**
@@ -48,6 +52,27 @@ public class VideoFrame {
     int sourceRotation,
     int generation
   ) {
+    this(
+      hardwareBuffer, width, height, timestampNs, cropRect, sourceRotation,
+      generation, false
+    );
+  }
+
+  /**
+   * @param generation the generation of the decoder that rendered the frame (see
+   *                   {@link VideoCompositionItemDecoder#getGeneration})
+   * @param hdr whether the source video frame uses an HDR transfer function
+   */
+  public VideoFrame(
+    HardwareBuffer hardwareBuffer,
+    int width,
+    int height,
+    long timestampNs,
+    Rect cropRect,
+    int sourceRotation,
+    int generation,
+    boolean hdr
+  ) {
     this.hardwareBuffer = hardwareBuffer;
     this.width = width;
     this.height = height;
@@ -55,6 +80,7 @@ public class VideoFrame {
     this.cropRect = cropRect;
     this.sourceRotation = sourceRotation;
     this.generation = generation;
+    this.hdr = hdr;
   }
 
   /**
@@ -112,6 +138,13 @@ public class VideoFrame {
    */
   public int getGeneration() {
     return generation;
+  }
+
+  /**
+   * @return whether the source frame uses an HDR transfer function
+   */
+  public boolean isHdr() {
+    return hdr;
   }
 
   /**

@@ -127,13 +127,15 @@ const makeYUVFrame = (
   rotation: number,
   width: number,
   height: number,
-  buffer = BigInt(id)
+  buffer = BigInt(id),
+  hdr = false
 ): DecodedFrame => ({
   buffer,
   id,
   width,
   height,
   rotation: 0,
+  hdr,
   yuv: { x: 0, y: 0, width: 1920, height: 1080, rotation },
   release: jest.fn(),
 });
@@ -154,6 +156,19 @@ describe('uprightCrop', () => {
     expect(
       uprightCrop({ ...crop, rotation }, BUFFER_WIDTH, BUFFER_HEIGHT)
     ).toEqual(rect);
+  });
+});
+
+describe('makeVideoFrame HDR metadata', () => {
+  it('preserves the HDR flag from an Android decoded frame', () => {
+    const { context } = makeContext();
+    const videoFrame = makeVideoFrame(
+      context,
+      makeKey(),
+      makeYUVFrame(1, 0, 1920, 1080, 1n, true)
+    );
+
+    expect(videoFrame.hdr).toBe(true);
   });
 });
 
@@ -214,6 +229,7 @@ describe('makeVideoFrame with a YUV frame', () => {
       width: 360,
       height: 640,
       rotation: 0,
+      hdr: false,
     });
   });
 

@@ -72,6 +72,11 @@ jboolean VideoFrame::isDecoderReleased() const {
   return isDecoderReleasedMethod(self());
 }
 
+jboolean VideoFrame::isHdr() const {
+  static const auto isHdrMethod = getClass()->getMethod<jboolean()>("isHdr");
+  return isHdrMethod(self());
+}
+
 jsi::Value VideoFrame::toJS(jsi::Runtime& runtime) const {
   auto buffer = getHardwareBuffer();
   if (buffer == nullptr) {
@@ -81,15 +86,16 @@ jsi::Value VideoFrame::toJS(jsi::Runtime& runtime) const {
       buffer, getId(), getWidth(), getHeight(),
       YUVLayout{getCropLeft(), getCropTop(), getCropWidth(), getCropHeight(),
                 getSourceRotation()},
-      getGeneration(), isDecoderReleased());
+      getGeneration(), isDecoderReleased(), isHdr());
   return jsi::Object::createFromHostObject(runtime, hostObject);
 }
 
 VideoFrameHostObject::VideoFrameHostObject(AHardwareBuffer* buffer, int64_t id,
                                            int width, int height, YUVLayout yuv,
-                                           int generation, bool decoderReleased)
+                                           int generation, bool decoderReleased,
+                                           bool hdr)
     : buffer(buffer), id(id), width(width), height(height), yuv(yuv),
-      generation(generation), decoderReleased(decoderReleased) {
+      generation(generation), decoderReleased(decoderReleased), hdr(hdr) {
   AHardwareBuffer_acquire(buffer);
 }
 
@@ -122,6 +128,7 @@ VideoFrameHostObject::getPropertyNames(jsi::Runtime& rt) {
   result.push_back(jsi::PropNameID::forUtf8(rt, std::string("generation")));
   result.push_back(
       jsi::PropNameID::forUtf8(rt, std::string("decoderReleased")));
+  result.push_back(jsi::PropNameID::forUtf8(rt, std::string("hdr")));
   return result;
 }
 
@@ -147,6 +154,8 @@ jsi::Value VideoFrameHostObject::get(jsi::Runtime& runtime,
     return jsi::Value(generation);
   } else if (propName == "decoderReleased") {
     return jsi::Value(decoderReleased);
+  } else if (propName == "hdr") {
+    return jsi::Value(hdr);
   } else if (propName == "yuv") {
     auto layout = jsi::Object(runtime);
     layout.setProperty(runtime, "x", yuv.x);

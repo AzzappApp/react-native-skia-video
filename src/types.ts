@@ -42,6 +42,9 @@ export type VideoFrame = {
    * when it is converted (the same clip is a 1080×1920 image).
    */
   rotation: number;
+
+  /** Whether the source frame uses an HDR transfer function. */
+  hdr: boolean;
 };
 
 /**
@@ -108,6 +111,9 @@ export type DecodedFrame = {
    * where `yuv.rotation` is the rotation the conversion applies.
    */
   rotation: number;
+
+  /** Whether the decoded source frame uses an HDR transfer function. */
+  hdr: boolean;
 };
 
 /**

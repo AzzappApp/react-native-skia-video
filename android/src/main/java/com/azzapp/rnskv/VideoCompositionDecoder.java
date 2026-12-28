@@ -345,7 +345,8 @@ public class VideoCompositionDecoder {
         frameExtractor.getLatestTimeStampNs(),
         frameExtractor.getCropRect(decoder.getVideoWidth(), decoder.getVideoHeight()),
         decoder.getRotation(),
-        generation
+        generation,
+        decoder.getHdr()
       );
       // Rendered before the decoder was closed, and acquired since.
       if (isDecoderReleased(generation, generation)) {

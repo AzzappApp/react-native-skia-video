@@ -44,6 +44,147 @@ struct VertexOutput {
 }
 `;
 
+const HDR_HLG_SHADER = `
+struct Uniforms {
+  uvScale: vec2f,
+  uvOffset: vec2f,
+};
+
+@group(0) @binding(0) var frame: texture_external;
+@group(0) @binding(1) var frameSampler: sampler;
+@group(0) @binding(2) var<uniform> u: Uniforms;
+
+struct VertexOutput {
+  @builtin(position) position: vec4f,
+  @location(0) uv: vec2f,
+};
+
+@vertex fn vs(@builtin(vertex_index) index: u32) -> VertexOutput {
+  var corners = array<vec2f, 3>(
+    vec2f(-1.0, -1.0),
+    vec2f(3.0, -1.0),
+    vec2f(-1.0, 3.0)
+  );
+
+  let corner = corners[index];
+
+  var output: VertexOutput;
+  output.position = vec4f(corner, 0.0, 1.0);
+
+  let position01 = vec2f(
+    corner.x * 0.5 + 0.5,
+    0.5 - corner.y * 0.5
+  );
+
+  output.uv = position01 * u.uvScale + u.uvOffset;
+  return output;
+}
+
+const HLG_REF_GAMMA: f32 = 1.2;             // ITU-R BT.2100 1000-nit reference gamma
+const HLG_PEAK_NITS: f32 = 1000.0;
+const SDR_WHITE_NITS: f32 = 203.0;          // ITU-R BT.2408 HDR reference white
+const HDR_HEADROOM_IN: f32 = HLG_PEAK_NITS / SDR_WHITE_NITS; // ~4.9261
+
+// HLG Inverse OETF: nonlinear HLG -> scene-linear BT.2020 RGB [0, 1].
+fn hlgToLinearChannel(x: f32) -> f32 {
+  let v = max(x, 0.0);
+  let a = 0.17883277;
+  let b = 0.28466892;
+  let c = 0.55991073;
+
+  if (v <= 0.5) {
+    return (v * v) / 3.0;
+  }
+
+  return (exp((v - c) / a) + b) / 12.0;
+}
+
+fn hlgToLinear(rgb: vec3f) -> vec3f {
+  return vec3f(
+    hlgToLinearChannel(rgb.r),
+    hlgToLinearChannel(rgb.g),
+    hlgToLinearChannel(rgb.b)
+  );
+}
+
+// HLG Reference OOTF (1000-nit nominal peak, gamma = 1.2).
+// Luma must be calculated in linear BT.2020.
+fn applyHlgOotf(rgb2020: vec3f) -> vec3f {
+  let sceneLuma = dot(rgb2020, vec3f(0.2627, 0.6780, 0.0593));
+  if (sceneLuma <= 0.0) {
+    return vec3f(0.0);
+  }
+  let gain = pow(sceneLuma, HLG_REF_GAMMA - 1.0);
+  return rgb2020 * gain;
+}
+
+// Exact ITU-R BT.2020 linear RGB -> BT.709 linear RGB (D65).
+fn bt2020ToBt709(rgb: vec3f) -> vec3f {
+  return vec3f(
+    dot(rgb, vec3f( 1.660491, -0.587641, -0.072850)),
+    dot(rgb, vec3f(-0.124550,  1.132900, -0.008349)),
+    dot(rgb, vec3f(-0.018151, -0.100579,  1.118730))
+  );
+}
+
+// Chromium / WHATWG rational maxRGB tonemapper.
+// Smoothly maps [0, maxIn] -> [0, 1.0] without blowing out highlights.
+fn tonemapMaxRgb(rgb: vec3f, maxIn: f32) -> vec3f {
+  let peak = max(rgb.r, max(rgb.g, rgb.b));
+  if (peak <= 0.0) {
+    return vec3f(0.0);
+  }
+  let v = min(peak, maxIn);
+  let mappedPeak = (v * (1.0 + v / (maxIn * maxIn))) / (1.0 + v);
+  return rgb * (mappedPeak / peak);
+}
+
+// Linear RGB -> sRGB OETF.
+fn linearToSrgbChannel(x: f32) -> f32 {
+  let v = clamp(x, 0.0, 1.0);
+  if (v <= 0.0031308) {
+    return 12.92 * v;
+  }
+  return 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+}
+
+fn linearToSrgb(rgb: vec3f) -> vec3f {
+  return vec3f(
+    linearToSrgbChannel(rgb.r),
+    linearToSrgbChannel(rgb.g),
+    linearToSrgbChannel(rgb.b)
+  );
+}
+
+@fragment fn fs(input: VertexOutput) -> @location(0) vec4f {
+  let texColor = textureSampleBaseClampToEdge(
+    frame,
+    frameSampler,
+    input.uv
+  );
+
+  // 1. HLG nonlinear -> scene-linear BT.2020.
+  let scene2020 = hlgToLinear(texColor.rgb);
+
+  // 2. Reference 1000-nit HLG OOTF -> display-linear BT.2020 [0, 1].
+  let display2020 = applyHlgOotf(scene2020);
+
+  // 3. Scale so HDR reference white (203 nits) = 1.0, peak (1000 nits) = ~4.93.
+  let hdr2020 = display2020 * HDR_HEADROOM_IN;
+
+  // 4. Convert primaries BT.2020 -> BT.709 and clamp negative out-of-gamut values.
+  let hdr709 = max(bt2020ToBt709(hdr2020), vec3f(0.0));
+
+  // 5. Smoothly tonemap HDR highlights into SDR [0, 1].
+  let sdr709 = tonemapMaxRgb(hdr709, HDR_HEADROOM_IN);
+
+  // 6. Encode for a non-sRGB (rgba8unorm/bgra8unorm) Skia target.
+  let outputSrgb = linearToSrgb(sdr709);
+
+  return vec4f(outputSrgb, 1.0);
+}
+`;
+
 const UNIFORMS_SIZE = 4 * Float32Array.BYTES_PER_ELEMENT;
 
 /**
@@ -124,6 +265,58 @@ export const getConversionPipeline = (
   return global.__rnskvConversionPipeline;
 };
 
+export const getConversionHdrPipeline = (
+  device: GPUDevice
+): ConversionPipeline => {
+  'worklet';
+  const global = globalThis as unknown as {
+    __rnskvConversionHdrPipeline?: ConversionPipeline;
+  };
+  if (global.__rnskvConversionHdrPipeline?.device !== device) {
+    const module = device.createShaderModule({ code: HDR_HLG_SHADER });
+    const bindGroupLayout = device.createBindGroupLayout({
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.FRAGMENT,
+          externalTexture: {},
+        },
+        {
+          binding: 1,
+          visibility: GPUShaderStage.FRAGMENT,
+          sampler: { type: 'filtering' },
+        },
+        {
+          binding: 2,
+          visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+          buffer: { type: 'uniform' },
+        },
+      ],
+    });
+    global.__rnskvConversionHdrPipeline = {
+      device,
+      bindGroupLayout,
+      sampler: device.createSampler({
+        magFilter: 'linear',
+        minFilter: 'linear',
+      }),
+      pipeline: device.createRenderPipeline({
+        layout: device.createPipelineLayout({
+          bindGroupLayouts: [bindGroupLayout],
+        }),
+        vertex: { module, entryPoint: 'vs' },
+        fragment: {
+          module,
+          entryPoint: 'fs',
+          targets: [{ format: 'rgba8unorm' }],
+        },
+        primitive: { topology: 'triangle-list' },
+      }),
+    };
+  }
+  return global.__rnskvConversionHdrPipeline;
+};
+
 /**
  * Returns the uniform buffer of `owner` (one per key, see FrameSlot), made on
  * first use.
@@ -168,7 +361,8 @@ export const makeConversionBindGroup = (
 export const drawFrameInto = (
   device: GPUDevice,
   bindGroup: GPUBindGroup,
-  target: GPUTexture
+  target: GPUTexture,
+  hdr: boolean
 ) => {
   'worklet';
   const encoder = device.createCommandEncoder();
@@ -177,7 +371,10 @@ export const drawFrameInto = (
       { view: target.createView(), loadOp: 'clear', storeOp: 'store' },
     ],
   });
-  pass.setPipeline(getConversionPipeline(device).pipeline);
+  const { pipeline } = !hdr
+    ? getConversionPipeline(device)
+    : getConversionHdrPipeline(device);
+  pass.setPipeline(pipeline);
   pass.setBindGroup(0, bindGroup);
   pass.draw(3);
   pass.end();

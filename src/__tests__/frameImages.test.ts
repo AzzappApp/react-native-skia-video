@@ -72,12 +72,17 @@ const makeContext = () => {
   };
 };
 
-const makeFrame = (buffer: bigint | undefined, id?: number): DecodedFrame => ({
+const makeFrame = (
+  buffer: bigint | undefined,
+  id?: number,
+  hdr = false
+): DecodedFrame => ({
   buffer,
   id,
   width: WIDTH,
   height: HEIGHT,
   rotation: 0,
+  hdr,
   release: jest.fn(),
 });
 
@@ -127,7 +132,19 @@ describe('makeVideoFrame', () => {
       width: WIDTH,
       height: HEIGHT,
       rotation: 0,
+      hdr: false,
     });
+  });
+
+  it('preserves the HDR flag on the returned VideoFrame', () => {
+    const { context } = makeContext();
+    const videoFrame = makeVideoFrame(
+      context,
+      makeKey(),
+      makeFrame(1n, 1, true)
+    );
+
+    expect(videoFrame.hdr).toBe(true);
   });
 
   it('hands out the same image again for a frame handed out again', () => {

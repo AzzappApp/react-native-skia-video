@@ -96,6 +96,7 @@ export const makeVideoFrame = (
       width: frame.width,
       height: frame.height,
       rotation: frame.rotation,
+      hdr: frame.hdr,
     };
   }
   if (buffer == null) {
@@ -121,6 +122,7 @@ export const makeVideoFrame = (
     width: frame.width,
     height: frame.height,
     rotation: frame.rotation,
+    hdr: frame.hdr,
   };
 };
 

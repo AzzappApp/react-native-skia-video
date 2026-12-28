@@ -30,6 +30,7 @@ public:
   jint getSourceRotation() const;
   jint getGeneration() const;
   jboolean isDecoderReleased() const;
+  jboolean isHdr() const;
 
   jsi::Value toJS(jsi::Runtime& jsRuntime) const;
 };
@@ -61,7 +62,7 @@ class JSI_EXPORT VideoFrameHostObject
 public:
   VideoFrameHostObject(AHardwareBuffer* buffer, int64_t id, int width,
                        int height, YUVLayout yuv, int generation,
-                       bool decoderReleased);
+                       bool decoderReleased, bool hdr);
   ~VideoFrameHostObject() override;
 
   /** Drops the reference on the buffer: `buffer` is undefined afterwards. */
@@ -83,6 +84,8 @@ private:
   // decoder buffers JS keeps imported.
   int generation;
   bool decoderReleased;
+  // Whether the source frame uses an HDR transfer function.
+  bool hdr;
 };
 
 } // namespace RNSkiaVideo
