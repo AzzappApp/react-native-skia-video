@@ -57,8 +57,8 @@ __metadata:
     react-native-reanimated: "npm:^4.8.0"
     react-native-safe-area-context: "npm:^5.11.1"
     react-native-screens: "npm:^4.30.1"
-    react-native-skia: "npm:^3.15.0"
-    react-native-webgpu: "npm:^0.30.0"
+    react-native-skia: "npm:^3.15.2"
+    react-native-webgpu: "npm:^1.0.0"
     react-native-worklets: "npm:^0.14.0"
   languageName: unknown
   linkType: soft
@@ -95,8 +95,8 @@ __metadata:
     react-native: "npm:0.88.1"
     react-native-builder-bob: "npm:^0.43.1"
     react-native-reanimated: "npm:^4.8.0"
-    react-native-skia: "npm:^3.15.0"
-    react-native-webgpu: "npm:^0.30.0"
+    react-native-skia: "npm:^3.15.2"
+    react-native-webgpu: "npm:^1.0.0"
     react-native-worklets: "npm:^0.14.0"
     react-test-renderer: "npm:19.3.0"
     release-it: "npm:^21.1.0"
@@ -11825,9 +11825,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"react-native-skia@npm:^3.15.0":
-  version: 3.15.0
-  resolution: "react-native-skia@npm:3.15.0"
+"react-native-skia@npm:^3.15.2":
+  version: 3.15.2
+  resolution: "react-native-skia@npm:3.15.2"
   dependencies:
     canvaskit-wasm: "npm:0.41.1"
     react-reconciler: "npm:0.33.0"
@@ -11845,13 +11845,13 @@ __metadata:
       optional: true
   bin:
     setup-skia-web: scripts/setup-canvaskit.js
-  checksum: 10/de1820d05649302057d50f551350b9b9e19b996c13cffe8c4ebd07f41d596c87c95139d768124826e752c8ad6b5eb7ce5e6ed1676d79f9408b00af918843f188
+  checksum: 10/367b7c98f8caac82f702ce50a4089cdbd38c82bfe3b4319765b5a857fde349459c8e958cda031428971960dfb37a628feb33e279238e0c2e334cd853437b32ea
   languageName: node
   linkType: hard
 
-"react-native-webgpu@npm:^0.30.0":
-  version: 0.30.0
-  resolution: "react-native-webgpu@npm:0.30.0"
+"react-native-webgpu@npm:^1.0.0":
+  version: 1.0.0
+  resolution: "react-native-webgpu@npm:1.0.0"
   peerDependencies:
     react: "*"
     react-native: ">=0.81.0"
@@ -11862,7 +11862,7 @@ __metadata:
       optional: true
     react-native-worklets:
       optional: true
-  checksum: 10/bca90d9fdb982adf9660941e42fcb1b99263ae4394ff6e159ac003a9ff79b58feec4ab054ec84c9d1a1b255869faa14e233cf75a7638cbdef510549758a79c83
+  checksum: 10/5217a21a6d188b79228f69775010067b4d00bfee613d93f0480dd29b711b5720026dcbbcac317813fce6f7a6fd45612b51a4a32567374ca69e948ce6799a7552
   languageName: node
   linkType: hard
 
